@@ -4,14 +4,10 @@
 	"webDir": "dist",
 	"server": {
 		"url": "https://blueseamobile.com",
-		"cleartext": true,
-		"allowNavigation": [
-			"blueseamobile.com",
-			"*.blueseamobile.com"
-		]
+		"cleartext": false
 	},
 	"android": {
-		"allowMixedContent": true,
+		"allowMixedContent": false,
 		"captureInput": true,
 		"backgroundColor": "#0284c7"
 	},

@@ -1,4 +1,3 @@
-
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
@@ -6,8 +5,13 @@ const config: CapacitorConfig = {
   appName: 'BlueSea Mobile',
   webDir: 'dist',
 
+  server: {
+    url: 'https://blueseamobile.com',
+    cleartext: false,
+  },
+
   android: {
-    allowMixedContent: true,
+    allowMixedContent: false,
     captureInput: true,
     backgroundColor: '#0284c7',
   },
@@ -15,7 +19,8 @@ const config: CapacitorConfig = {
   plugins: {
     SocialLogin: {
       google: {
-        webClientId: '557271059008-u6r4bna1r9jqe5r20rkhcjr4rof9s18u.apps.googleusercontent.com',
+        webClientId:
+          '557271059008-u6r4bna1r9jqe5r20rkhcjr4rof9s18u.apps.googleusercontent.com',
       },
     },
   },
