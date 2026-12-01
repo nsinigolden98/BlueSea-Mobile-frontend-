@@ -5,10 +5,10 @@ const config: CapacitorConfig = {
   appName: 'BlueSea Mobile',
   webDir: 'dist',
 
-  server: {
-    url: 'https://blueseamobile.com',
-    cleartext: false,
-  },
+  //server: {
+    //url: 'https://blueseamobile.com',
+    //cleartext: false,
+  //},
 
   android: {
     allowMixedContent: false,

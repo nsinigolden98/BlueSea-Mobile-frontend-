@@ -11,12 +11,20 @@ import {
   ENDPOINTS,
   API_BASE,
   getCookie,
+  deleteRequestWithBody,
 } from '@/types';
 import { hasSessionToken, onSessionRefreshed, refreshAccessToken, setSessionToken, setSessionRefresh, getSessionRefresh } from '@/lib/session';
 import { Capacitor } from '@capacitor/core';
 import { getBiometricFlag, setBiometricFlag, getBiometricLoginCredential, setBiometricLoginCredential, clearBiometricLoginCredential } from '@/lib/security/biometrics';
 import { createWalletWebSocket, type BalanceUpdate, type WalletConnected } from '@/services/walletWebSocket';
 import { createNotificationSocket, type ServerNotification } from '@/services/notificationSocket';
+import {
+  getRegisteredPushToken,
+  isPushEnabled,
+  PUSH_PREFERENCE_EVENT,
+  PUSH_TOKEN_EVENT,
+  registerForPushNotifications,
+} from '@/services/appPush';
 import { resetPlansSocket, stopPlansSocket } from '@/hooks/usePlans';
 import type { CredentialResponse } from '@react-oauth/google';
 
@@ -66,6 +74,75 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // it so they reconnect with the fresh memory token after a 4401.
   const [sessionNonce, setSessionNonce] = useState(0);
   useEffect(() => onSessionRefreshed(() => setSessionNonce((n) => n + 1)), []);
+
+  // Register this device's FCM token only after an authenticated session exists.
+  // The WebSocket below remains responsible for live inbox updates and unread counts.
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform() || !state.isAuthenticated || !hasSessionToken()) return;
+
+    let active = true;
+    const platform = Capacitor.getPlatform();
+
+    const registerTokenWithBackend = async (token: string) => {
+      if (!active || !isPushEnabled()) return;
+      const response = await postRequest(ENDPOINTS.notification_fcm_token, {
+        token,
+        platform,
+      });
+      if (!active) return;
+      if (response?.error || response?.detail) {
+        console.warn('BlueSea could not register the FCM device token:', response);
+      }
+    };
+
+    const removeTokenFromBackend = async (token: string) => {
+      const response = await deleteRequestWithBody(ENDPOINTS.notification_fcm_token, {
+        token,
+        platform,
+      });
+      if (response?.error || response?.detail) {
+        console.warn('BlueSea could not unregister the FCM device token:', response);
+      }
+    };
+
+    const onToken = (event: Event) => {
+      const token = (event as CustomEvent<string>).detail;
+      if (typeof token === 'string' && token.trim()) {
+        void registerTokenWithBackend(token);
+      }
+    };
+
+    const onPreferenceChange = (event: Event) => {
+      const enabled = (event as CustomEvent<boolean>).detail;
+      const token = getRegisteredPushToken();
+
+      if (enabled) {
+        void registerForPushNotifications().catch((error: unknown) => {
+          console.error('Could not register this device for FCM:', error);
+        });
+      } else if (token) {
+        void removeTokenFromBackend(token);
+      }
+    };
+
+    window.addEventListener(PUSH_TOKEN_EVENT, onToken);
+    window.addEventListener(PUSH_PREFERENCE_EVENT, onPreferenceChange);
+
+    if (isPushEnabled()) {
+      void registerForPushNotifications().catch((error: unknown) => {
+        console.error('Could not register this device for FCM:', error);
+      });
+    } else {
+      const token = getRegisteredPushToken();
+      if (token) void removeTokenFromBackend(token);
+    }
+
+    return () => {
+      active = false;
+      window.removeEventListener(PUSH_TOKEN_EVENT, onToken);
+      window.removeEventListener(PUSH_PREFERENCE_EVENT, onPreferenceChange);
+    };
+  }, [state.isAuthenticated, sessionNonce]);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform() || !state.user?.email) return;
@@ -451,6 +528,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // in the body (backend reads cookie-first, body fallback) for a real
       // server-side blacklist instead of a local-only logout.
       const refresh = getSessionRefresh();
+      const pushToken = Capacitor.isNativePlatform() ? getRegisteredPushToken() : null;
+      if (pushToken) {
+        // Start device-token removal while the current access token is still available.
+        // This is best-effort and must not prevent the user from signing out.
+        void deleteRequestWithBody(ENDPOINTS.notification_fcm_token, {
+          token: pushToken,
+          platform: Capacitor.getPlatform(),
+        });
+      }
       const response = await postRequest(ENDPOINTS.logout, refresh ? { refresh_token: refresh } : {});
       if (response?.state === false) {
         setState((prev) => ({ ...prev, loading: false }));

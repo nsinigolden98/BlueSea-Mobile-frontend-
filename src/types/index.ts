@@ -406,6 +406,7 @@ export const ENDPOINTS = {
   notification_read: (id: string) => `${API_BASE}/notifications/${id}/read/`,
   notification_mark_all_read: `${API_BASE}/notifications/mark-all-read/`,
   notification_delete: (id: string) => `${API_BASE}/notifications/${id}/delete/`,
+  notification_fcm_token: `${API_BASE}/notifications/fcm-token/`,
   support_tickets: `${API_BASE}/support/`,
 support_ticket_detail: (id: string) => `${API_BASE}/support/${id}/`,
 
@@ -661,6 +662,28 @@ export async function deleteRequest(url: string) {
   } catch (error: any) {
     console.log(error);
     return error?.response?.data 
+  }
+}
+
+// DELETE REQUEST WITH JSON BODY (used by the authenticated FCM token endpoint)
+export async function deleteRequestWithBody(url: string, payload: object) {
+  try {
+    const token = getSessionToken() || '';
+    const response = await send(url, () => axios.delete(url, {
+      data: payload,
+      withCredentials: true,
+      timeout: 90000,
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...authHeaders(true),
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+    }));
+    return response.data;
+  } catch (error: any) {
+    console.error('DELETE request with body failed:', error);
+    return error?.response?.data;
   }
 }
 
