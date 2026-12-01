@@ -1,5 +1,5 @@
 import { Capacitor } from '@capacitor/core';
-import { NativeBiometric } from '@capgo/capacitor-native-biometric';
+import { AccessControl, NativeBiometric } from '@capgo/capacitor-native-biometric';
 import Cookies from 'js-cookie';
 
 /** Native-only biometric helpers. Secrets are stored in the OS Keychain/Keystore. */
@@ -73,17 +73,62 @@ export const promptBiometric = async (reason: string): Promise<boolean> => {
   }
 };
 
-/** Payment token is stored encrypted by the native Keychain/Keystore, never in a JS cookie. */
+/**
+ * Read the payment token only through the native biometric-protected vault.
+ * getSecureCredentials() displays the OS biometric prompt and will not return
+ * credentials saved without biometric access control.
+ */
 export const getBiometricToken = async (): Promise<string> => {
   if (!isNativePlatform()) return '';
+
   try {
-    const credentials = await NativeBiometric.getCredentials({ server: PAYMENT_VAULT_SERVER });
+    const credentials = await NativeBiometric.getSecureCredentials({
+      server: PAYMENT_VAULT_SERVER,
+      reason: 'Confirm this payment with your fingerprint',
+      title: 'Confirm Payment',
+      subtitle: 'Authenticate to authorize this transaction',
+      description: 'Your fingerprint is required before BlueSea can submit this payment.',
+      negativeButtonText: 'Cancel',
+      maxAttempts: 3,
+    });
+
     return credentials.password || '';
-  } catch {
+  } catch (error) {
+    // Code 21 means this vault has no biometric-protected item. This commonly
+    // happens to credentials saved by older app versions with AccessControl.NONE.
+    // Remove that legacy item; it must never be read as payment authorization.
+    const errorCode = Number((error as { code?: string | number } | null)?.code);
+    if (errorCode === 21) {
+      try {
+        await NativeBiometric.deleteCredentials({ server: PAYMENT_VAULT_SERVER });
+      } catch (deleteError) {
+        console.error('Could not clear an unprotected legacy payment credential:', deleteError);
+      }
+      setBiometricFlag('biometricEnabled', false);
+      setBiometricFlag('biometricPaymentEnabled', false);
+    }
+
+    // Cancellation, lockout, unavailable biometrics, and missing credentials
+    // all fail closed. Callers must use the transaction-PIN fallback.
     return '';
   }
 };
 
+/** Check whether a payment credential exists without displaying a prompt. */
+export const hasBiometricToken = async (): Promise<boolean> => {
+  if (!isNativePlatform()) return false;
+  try {
+    const result = await NativeBiometric.isCredentialsSaved({ server: PAYMENT_VAULT_SERVER });
+    return result.isSaved === true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Store payment authorization in hardware-backed biometric-protected storage.
+ * A fresh biometric authentication is required for every secure read.
+ */
 export const setBiometricToken = async (token: string): Promise<void> => {
   if (!isNativePlatform()) return;
   try {
@@ -92,6 +137,11 @@ export const setBiometricToken = async (token: string): Promise<void> => {
         username: 'payment-confirmation',
         password: token,
         server: PAYMENT_VAULT_SERVER,
+        accessControl: AccessControl.BIOMETRY_CURRENT_SET,
+        authValidityDuration: 0,
+        title: 'Protect Payment Authorization',
+        negativeButtonText: 'Cancel',
+        maxAttempts: 3,
       });
     } else {
       await NativeBiometric.deleteCredentials({ server: PAYMENT_VAULT_SERVER });

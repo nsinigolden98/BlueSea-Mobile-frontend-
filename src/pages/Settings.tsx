@@ -22,7 +22,7 @@ import { getSessionRefresh, getSessionToken } from '@/lib/session';
 import {
   promptBiometric as performBiometricPrompt,
   getBiometricAvailability,
-  getBiometricToken,
+  hasBiometricToken,
   setBiometricToken,
   getBiometricFlag,
   setBiometricFlag,
@@ -267,9 +267,12 @@ export function Settings() {
         if (cancelled) return;
         const statusData = res.data?.data && typeof res.data.data === 'object' ? res.data.data : res.data;
         const serverEnabled = statusData?.enabled === true || statusData?.is_enabled === true || statusData?.enrolled === true || statusData?.biometric_enabled === true;
-        const storedToken = await getBiometricToken();
+        // Check presence without requesting biometric authentication merely
+        // because the user opened Settings. Actual token reads happen only when
+        // the user authorizes a payment.
+        const storedCredential = await hasBiometricToken();
         if (cancelled) return;
-        const enrolled = serverEnabled && !!storedToken;
+        const enrolled = serverEnabled && storedCredential;
         setBiometricEnabled(enrolled);
         setBiometricFlag('biometricEnabled', enrolled);
         if (!enrolled) {
@@ -378,26 +381,30 @@ export function Settings() {
         setPinErrorMessage('Could not add your fingerprint. Please try again.');
         return;
       }
-      const bioSuccess = await performBiometricPrompt('Confirm your fingerprint to finish setup');
-      if (bioSuccess) {
-        try {
-          await setBiometricToken(token);
-        } catch {
-          setPinErrorMessage('Your fingerprint was verified, but secure storage failed. Please try again.');
+      // Android authenticates while creating a credential protected by the
+      // Keystore key. iOS creates the protected Keychain item without showing
+      // that enrollment prompt, so explicitly verify identity there first.
+      if (Capacitor.getPlatform() === 'ios') {
+        const bioSuccess = await performBiometricPrompt('Confirm your fingerprint to finish setup');
+        if (!bioSuccess) {
+          setPinErrorMessage('Fingerprint not confirmed. Tap Add fingerprint to try again.');
           return;
         }
-        setBiometricFlag('biometricEnabled', true);
-        setBiometricFlag('biometricLoginEnabled', false);
-        setBiometricFlag('biometricPaymentEnabled', true);
-        localStorage.setItem('stayLoggedIn', 'false');
-        setBiometricEnabled(true);
-        setBiometricLoginEnabled(false);
-        setBiometricPaymentEnabled(true);
-      } else {
-        // Token deliberately not stored: payments stay on the PIN until
-        // the fingerprint scan is confirmed.
-        setPinErrorMessage('Fingerprint not confirmed. Tap Add fingerprint to try again.');
       }
+
+      try {
+        await setBiometricToken(token);
+      } catch {
+        setPinErrorMessage('Your fingerprint was verified, but secure storage failed. Please try again.');
+        return;
+      }
+      setBiometricFlag('biometricEnabled', true);
+      setBiometricFlag('biometricLoginEnabled', false);
+      setBiometricFlag('biometricPaymentEnabled', true);
+      localStorage.setItem('stayLoggedIn', 'false');
+      setBiometricEnabled(true);
+      setBiometricLoginEnabled(false);
+      setBiometricPaymentEnabled(true);
     } else if (action === 'disable') {
       try {
         await setBiometricToken('');
