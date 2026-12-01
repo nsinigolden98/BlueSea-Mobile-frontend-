@@ -16,6 +16,7 @@ import {
   setPushEnabled,
   requestPushPermission,
   getPushPermissionStatus,
+  openNotificationSettings,
 } from '@/services/appPush';
 import { ENDPOINTS } from '@/types';
 import { getSessionRefresh, getSessionToken } from '@/lib/session';
@@ -112,7 +113,14 @@ export function Settings() {
     let active = true;
     const refreshPermission = () => {
       void getPushPermissionStatus()
-        .then((status) => { if (active) setPushPermission(status); })
+        .then((status) => {
+          if (!active) return;
+          setPushPermission(status);
+          if (status !== 'granted' && isPushEnabled()) {
+            setPushEnabled(false);
+            setPushEnabledState(false);
+          }
+        })
         .catch(() => { if (active) setPushPermission('unknown'); });
     };
     if (isNative) refreshPermission();
@@ -142,8 +150,8 @@ export function Settings() {
       const permission = await getPushPermissionStatus().catch(() => 'unknown');
       setPushPermission(permission);
       if (!granted) {
-        // Do not silently flip the switch. If OS permission was previously
-        // denied, the guidance below explains how to re-enable it in Android/iOS.
+        // Android notification settings are opened automatically when the
+        // runtime permission dialog can no longer be shown.
         setPushEnabled(false);
         setPushEnabledState(false);
         return;
@@ -764,9 +772,18 @@ export function Settings() {
                         <p className="text-sm font-semibold text-slate-800 dark:text-white truncate">System tray alerts</p>
                         <p className="text-xs text-slate-500 dark:text-slate-400">Allow BlueSea to show OS notifications on this device</p>
                         {pushPermission === 'denied' && (
-                          <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
-                            Enable notifications in your phone settings: Apps → BlueSea Mobile → Notifications.
-                          </p>
+                          <div className="mt-1 flex flex-wrap items-center gap-2">
+                            <p className="text-xs text-amber-600 dark:text-amber-400">
+                              Allow notifications in Android settings, return here, then turn this switch on again.
+                            </p>
+                            <button
+                              type="button"
+                              className="text-xs font-semibold text-sky-600 dark:text-sky-400 underline underline-offset-2"
+                              onClick={() => { void openNotificationSettings(); }}
+                            >
+                              Open settings
+                            </button>
+                          </div>
                         )}
                       </div>
                     </div>

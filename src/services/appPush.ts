@@ -1,12 +1,13 @@
-// Firebase Cloud Messaging bridge for the native BlueSea Mobile app.
-// FCM handles remote delivery while the app is backgrounded or closed.
-// LocalNotifications is used only to present an FCM message received while
-// the app is already open; WebSocket notifications remain a separate live
-// in-app inbox/unread-count channel.
+// Native Firebase Cloud Messaging bridge for BlueSea Mobile.
+// Remote notifications are delivered by FCM. The WebSocket continues to
+// power the in-app inbox and unread counts. No Local Notifications plugin is used.
 
-import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
+import {
+  Capacitor,
+  registerPlugin,
+  type PluginListenerHandle,
+} from '@capacitor/core';
 import { PushNotifications } from '@capacitor/push-notifications';
-import { LocalNotifications, type ActionPerformed } from '@capacitor/local-notifications';
 
 export const PUSH_ENABLED_KEY = 'bluesea:push-enabled';
 export const PUSH_TAP_EVENT = 'bluesea:push-tap';
@@ -14,6 +15,14 @@ export const PUSH_TOKEN_EVENT = 'bluesea:fcm-token';
 export const PUSH_PREFERENCE_EVENT = 'bluesea:push-preference-changed';
 
 const CHANNEL_ID = 'bluesea-alerts';
+
+interface NativeNotificationSettingsPlugin {
+  openAppNotificationSettings(): Promise<void>;
+}
+
+const NativeNotificationSettings = registerPlugin<NativeNotificationSettingsPlugin>(
+  'NotificationSettings',
+);
 
 export interface PushTapDetail {
   notificationId?: number;
@@ -51,9 +60,7 @@ function getSafeRoute(value: unknown): string {
     value.startsWith('/') &&
     !value.startsWith('//') &&
     !value.includes('\\')
-  ) {
-    return value;
-  }
+  ) return value;
   return '/notifications';
 }
 
@@ -98,7 +105,7 @@ export function setPushEnabled(enabled: boolean): void {
   try {
     localStorage.setItem(PUSH_ENABLED_KEY, String(enabled));
   } catch {
-    // The native permission still applies if browser storage is unavailable.
+    // Native permission still applies if browser storage is unavailable.
   }
 
   if (typeof window !== 'undefined') {
@@ -112,29 +119,19 @@ export function getRegisteredPushToken(): string | null {
   return currentFcmToken;
 }
 
+export async function openNotificationSettings(): Promise<void> {
+  if (!isNativePushSupported() || Capacitor.getPlatform() !== 'android') return;
+  await NativeNotificationSettings.openAppNotificationSettings();
+}
+
 export async function getPushPermissionStatus(): Promise<
   'granted' | 'denied' | 'prompt' | 'prompt-with-rationale' | 'unsupported'
 > {
   if (!isNativePushSupported()) return 'unsupported';
 
   try {
-    const [pushPermission, displayPermission] = await Promise.all([
-      PushNotifications.checkPermissions(),
-      LocalNotifications.checkPermissions(),
-    ]);
-
-    const pushState = String(pushPermission.receive);
-    const displayState = String(displayPermission.display);
-
-    if (pushState === 'denied' || displayState === 'denied') return 'denied';
-    if (pushState === 'prompt-with-rationale' || displayState === 'prompt-with-rationale') {
-      return 'prompt-with-rationale';
-    }
-    if (pushState === 'prompt' || displayState === 'prompt') return 'prompt';
-
-    return pushState === 'granted' && displayState === 'granted'
-      ? 'granted'
-      : 'prompt';
+    const permission = await PushNotifications.checkPermissions();
+    return permission.receive;
   } catch (error) {
     console.error('Could not check native push permission:', error);
     return 'prompt';
@@ -145,22 +142,42 @@ export async function requestPushPermission(): Promise<boolean> {
   if (!isNativePushSupported()) return false;
 
   try {
-    let pushPermission = await PushNotifications.checkPermissions();
-    if (pushPermission.receive === 'prompt' || pushPermission.receive === 'prompt-with-rationale') {
-      pushPermission = await PushNotifications.requestPermissions();
-    }
-    if (pushPermission.receive !== 'granted') return false;
+    let permission = await PushNotifications.checkPermissions();
 
-    let displayPermission = await LocalNotifications.checkPermissions();
-    const displayState = String(displayPermission.display);
-    if (displayState === 'prompt' || displayState === 'prompt-with-rationale') {
-      displayPermission = await LocalNotifications.requestPermissions();
+    if (permission.receive === 'prompt' || permission.receive === 'prompt-with-rationale') {
+      permission = await PushNotifications.requestPermissions();
     }
 
-    return String(displayPermission.display) === 'granted';
+    if (permission.receive === 'granted') return true;
+
+    // Android may stop showing the runtime dialog after the user denies it.
+    // Open this app's notification settings instead of leaving the user stuck.
+    if (Capacitor.getPlatform() === 'android') {
+      await openNotificationSettings();
+    }
+
+    return false;
   } catch (error) {
     console.error('Native push permission request failed:', error);
     return false;
+  }
+}
+
+async function ensureAndroidChannel(): Promise<void> {
+  if (Capacitor.getPlatform() !== 'android') return;
+
+  try {
+    await PushNotifications.createChannel({
+      id: CHANNEL_ID,
+      name: 'BlueSea Alerts',
+      description: 'Transaction and account alerts',
+      importance: 4,
+      visibility: 1,
+      vibration: true,
+      lights: true,
+    });
+  } catch (error) {
+    console.error('Could not create the BlueSea FCM channel:', error);
   }
 }
 
@@ -174,60 +191,8 @@ export async function registerForPushNotifications(): Promise<void> {
   }
 
   if (listenerSetup) await listenerSetup;
+  await ensureAndroidChannel();
   await PushNotifications.register();
-}
-
-async function ensureForegroundChannel(): Promise<void> {
-  if (Capacitor.getPlatform() !== 'android') return;
-
-  try {
-    await LocalNotifications.createChannel({
-      id: CHANNEL_ID,
-      name: 'BlueSea Alerts',
-      description: 'Transaction and account alerts',
-      importance: 5,
-      vibration: true,
-      lights: true,
-    });
-  } catch (error) {
-    console.error('Could not create the BlueSea notification channel:', error);
-  }
-}
-
-function getForegroundNotificationId(): number {
-  return Math.max(1, Date.now() % 2_147_483_647);
-}
-
-async function showForegroundNotification(
-  titleValue: unknown,
-  bodyValue: unknown,
-  dataValue: unknown,
-): Promise<void> {
-  const title = typeof titleValue === 'string' && titleValue.trim()
-    ? titleValue
-    : 'BlueSea Mobile';
-  const body = typeof bodyValue === 'string' ? bodyValue : '';
-  if (!body && title === 'BlueSea Mobile') return;
-
-  const data = getNotificationData(dataValue);
-  const tapDetail = createTapDetail(data);
-
-  try {
-    await LocalNotifications.schedule({
-      notifications: [
-        {
-          id: getForegroundNotificationId(),
-          title,
-          body,
-          channelId: CHANNEL_ID,
-          schedule: { at: new Date(Date.now() + 200) },
-          extra: tapDetail,
-        },
-      ],
-    });
-  } catch (error) {
-    console.error('Could not display the foreground FCM notification:', error);
-  }
 }
 
 function handleForegroundPush(notification: {
@@ -242,20 +207,10 @@ function handleForegroundPush(notification: {
       new CustomEvent('bluesea:remote-notification', { detail: notification }),
     );
   }
-
-  void showForegroundNotification(
-    notification.title,
-    notification.body,
-    notification.data,
-  );
 }
 
 function handlePushTap(notification: { data?: UnknownRecord }): void {
   dispatchTap(createTapDetail(notification.data));
-}
-
-function handleLocalNotificationTap(action: ActionPerformed): void {
-  dispatchTap(createTapDetail(action.notification.extra));
 }
 
 async function installPushListeners(): Promise<void> {
@@ -274,9 +229,6 @@ async function installPushListeners(): Promise<void> {
     PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
       handlePushTap(action.notification);
     }),
-    LocalNotifications.addListener('localNotificationActionPerformed', (action) => {
-      handleLocalNotificationTap(action);
-    }),
   ]);
 
   if (activeInitializers === 0) {
@@ -287,10 +239,7 @@ async function installPushListeners(): Promise<void> {
   listenerHandles = handles;
 }
 
-/**
- * Install native FCM listeners once for the app lifetime.
- * The reference count keeps React StrictMode setup/cleanup safe in development.
- */
+/** Install native FCM listeners once for the app lifetime. */
 export function initAppPush(): () => void {
   if (!isNativePushSupported()) return () => undefined;
 
@@ -302,7 +251,7 @@ export function initAppPush(): () => void {
     });
   }
 
-  void ensureForegroundChannel();
+  void ensureAndroidChannel();
 
   let released = false;
   return () => {
