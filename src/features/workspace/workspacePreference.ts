@@ -48,7 +48,15 @@ function writeCache(workspace: WorkspaceId): void {
 export async function getPreferredWorkspace(): Promise<WorkspaceId> {
   try {
     const profile = await getRequest(ENDPOINTS.user);
-    const workspace = (profile as { workspace?: unknown } | undefined)?.workspace;
+    const profileData = profile as {
+      workspace?: unknown;
+      preference?: { workspace?: unknown } | null;
+      data?: { workspace?: unknown; preference?: { workspace?: unknown } | null };
+    } | undefined;
+    const workspace = profileData?.preference?.workspace
+      ?? profileData?.workspace
+      ?? profileData?.data?.preference?.workspace
+      ?? profileData?.data?.workspace;
     if (isWorkspace(workspace)) {
       writeCache(workspace);
       return workspace;
@@ -69,8 +77,26 @@ export async function savePreferredWorkspace(workspace: WorkspaceId): Promise<vo
   if (!VALID_WORKSPACES.includes(workspace)) {
     throw new Error('Invalid workspace preference');
   }
+  const response = await patchRequest(ENDPOINTS.user, { workspace });
+  const result = response as {
+    state?: boolean;
+    message?: string;
+    detail?: string;
+    error?: string;
+    preference?: { workspace?: unknown };
+    data?: { state?: boolean; preference?: { workspace?: unknown } };
+  } | undefined;
+
+  if (!result || result.state === false || result.data?.state === false || result.error || result.detail) {
+    throw new Error(result?.message || result?.detail || result?.error || 'Could not save your preferred workspace.');
+  }
+
+  const savedWorkspace = result.preference?.workspace ?? result.data?.preference?.workspace;
+  if (savedWorkspace !== undefined && savedWorkspace !== workspace) {
+    throw new Error('The server did not confirm the selected workspace.');
+  }
+
   writeCache(workspace);
-  await patchRequest(ENDPOINTS.user, { workspace });
 }
 
 export const WORKSPACE_HOME: Record<WorkspaceId, string> = {

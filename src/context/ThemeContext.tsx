@@ -22,6 +22,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     localStorage.setItem('bluesea-theme', theme);
     document.documentElement.classList.toggle('dark', theme === 'dark');
+    const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (themeColor) themeColor.content = theme === 'dark' ? '#0a0a0f' : '#ffffff';
   }, [theme]);
 
   const toggleTheme = () => {

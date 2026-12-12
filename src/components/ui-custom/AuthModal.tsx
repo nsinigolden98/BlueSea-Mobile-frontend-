@@ -256,7 +256,7 @@ export const AuthEmailModal = () => {
   
     const verifyEmailOTP = async (otp:string) => {
       showLoader()
-      const verifyResponse = await postRequest(ENDPOINTS.verifyOtp, { email: user?.email, otp: Number(otp) });
+      const verifyResponse = await postRequest(ENDPOINTS.verifyOtp, { email: user?.email, otp: String(otp).trim() });
       
       hideLoader()
       if (verifyResponse.state) {

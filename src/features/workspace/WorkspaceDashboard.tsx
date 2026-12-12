@@ -165,6 +165,7 @@ export function WorkspaceSelectionPage() {
   const navigate = useNavigate();
   const [selected, setSelected] = useState<WorkspaceId>('personal');
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -181,10 +182,14 @@ export function WorkspaceSelectionPage() {
   ];
 
   const confirm = async () => {
+    if (saving) return;
     setSaving(true);
+    setSaveError(null);
     try {
       await savePreferredWorkspace(selected);
       navigate(WORKSPACE_HOME[selected], { replace: true });
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'Could not save your preferred workspace. Please try again.');
     } finally {
       setSaving(false);
     }
@@ -209,6 +214,7 @@ export function WorkspaceSelectionPage() {
             </button>
           ))}
         </div>
+        {saveError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{saveError}</p>}
         <div className="flex gap-2"><button onClick={() => navigate('/dashboard', { replace: true })} className="flex-1 rounded-xl border border-slate-200 dark:border-slate-700 py-3 text-sm font-semibold">Skip for now</button><button disabled={saving} onClick={() => void confirm()} className="flex-1 rounded-xl bg-sky-500 hover:bg-sky-600 disabled:opacity-60 text-white rounded-xl py-3 text-sm font-semibold">{saving ? 'Saving…' : 'Use this workspace'}</button></div>
       </div>
     </div>

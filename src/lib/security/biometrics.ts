@@ -5,7 +5,7 @@ import Cookies from 'js-cookie';
 /** Native-only biometric helpers. Secrets are stored in the OS Keychain/Keystore. */
 export const BIOMETRIC_TOKEN_KEY = 'biometric_payment_token';
 const PAYMENT_VAULT_SERVER = 'bluesea-mobile-payment';
-const LOGIN_VAULT_SERVER = 'bluesea-mobile-login';
+const BIOMETRIC_LOGIN_VAULT_SERVER = 'bluesea-mobile-biometric-login';
 
 export type BiometricFlagKey =
   | 'biometricEnabled'
@@ -152,36 +152,58 @@ export const setBiometricToken = async (token: string): Promise<void> => {
   }
 };
 
-/** Securely persist the rotating refresh token for optional native biometric login. */
-export const setBiometricLoginCredential = async (email: string, refreshToken: string): Promise<void> => {
+/** Store the backend-issued device token for the documented biometric-login API. */
+export const setBiometricLoginToken = async (email: string, token: string): Promise<void> => {
   if (!isNativePlatform()) throw new Error('Biometric login is available only in the mobile app.');
-  if (!email || !refreshToken) throw new Error('A valid session is required to enable biometric login.');
+  if (!email.trim() || !token.trim()) throw new Error('A valid email and enrolled biometric token are required.');
   await NativeBiometric.setCredentials({
-    username: email,
-    password: refreshToken,
-    server: LOGIN_VAULT_SERVER,
+    username: email.trim().toLowerCase(),
+    password: token,
+    server: BIOMETRIC_LOGIN_VAULT_SERVER,
+    accessControl: AccessControl.BIOMETRY_CURRENT_SET,
+    authValidityDuration: 0,
+    title: 'Protect BlueSea Login',
+    negativeButtonText: 'Cancel',
+    maxAttempts: 3,
   });
 };
 
-export const getBiometricLoginCredential = async (): Promise<{ email: string; refreshToken: string } | null> => {
+/** One OS biometric prompt, then return the server-issued token from secure storage. */
+export const getBiometricLoginToken = async (): Promise<{ email: string; biometricToken: string } | null> => {
   if (!isNativePlatform()) return null;
   try {
-    const authenticated = await promptBiometric('Unlock your BlueSea account');
-    if (!authenticated) return null;
-    const credentials = await NativeBiometric.getCredentials({ server: LOGIN_VAULT_SERVER });
+    const credentials = await NativeBiometric.getSecureCredentials({
+      server: BIOMETRIC_LOGIN_VAULT_SERVER,
+      reason: 'Sign in to your BlueSea account',
+      title: 'BlueSea Fingerprint Login',
+      subtitle: 'Authenticate to continue',
+      description: 'Your fingerprint is required to sign in.',
+      negativeButtonText: 'Cancel',
+      maxAttempts: 3,
+    });
     if (!credentials.username || !credentials.password) return null;
-    return { email: credentials.username, refreshToken: credentials.password };
+    return { email: credentials.username, biometricToken: credentials.password };
   } catch {
     return null;
   }
 };
 
-export const clearBiometricLoginCredential = async (): Promise<void> => {
+export const hasBiometricLoginToken = async (): Promise<boolean> => {
+  if (!isNativePlatform()) return false;
+  try {
+    const result = await NativeBiometric.isCredentialsSaved({ server: BIOMETRIC_LOGIN_VAULT_SERVER });
+    return result.isSaved === true;
+  } catch {
+    return false;
+  }
+};
+
+export const clearBiometricLoginToken = async (): Promise<void> => {
   if (!isNativePlatform()) return;
   try {
-    await NativeBiometric.deleteCredentials({ server: LOGIN_VAULT_SERVER });
+    await NativeBiometric.deleteCredentials({ server: BIOMETRIC_LOGIN_VAULT_SERVER });
   } catch {
-    // Safe to continue logout even if secure storage was already empty.
+    // Safe if the secure item is already absent.
   }
 };
 

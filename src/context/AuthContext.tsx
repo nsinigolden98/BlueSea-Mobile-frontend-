@@ -13,9 +13,9 @@ import {
   getCookie,
   deleteRequestWithBody,
 } from '@/types';
-import { hasSessionToken, onSessionRefreshed, refreshAccessToken, setSessionToken, setSessionRefresh, getSessionRefresh } from '@/lib/session';
+import { hasSessionToken, onSessionRefreshed, refreshAccessToken, setSessionToken, getSessionRefresh } from '@/lib/session';
 import { Capacitor } from '@capacitor/core';
-import { getBiometricFlag, setBiometricFlag, getBiometricLoginCredential, setBiometricLoginCredential, clearBiometricLoginCredential } from '@/lib/security/biometrics';
+import { saveRememberedAccount } from '@/lib/rememberedAccount';
 import { createWalletWebSocket, type BalanceUpdate, type WalletConnected } from '@/services/walletWebSocket';
 import { createNotificationSocket, type ServerNotification } from '@/services/notificationSocket';
 import {
@@ -42,6 +42,7 @@ interface AuthContextType extends AuthState {
   /** False until the boot bootstrap settles (route guards gate on this). */
   initialized: boolean;
   login: (data: LoginFormData) => Promise<string | { email: string }>;
+  biometricLogin: (email: string, biometricToken: string) => Promise<void>;
   signup: (data: SignupFormData) => Promise<SignUpResponse>;
   logout: () => void;
   googleLogin: (credentialResponse: GoogleLoginInput) => Promise<void>;
@@ -144,21 +145,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [state.isAuthenticated, sessionNonce]);
 
-  useEffect(() => {
-    if (!Capacitor.isNativePlatform() || !state.user?.email) return;
-    const persistRotatedRefresh = () => {
-      const refresh = getSessionRefresh();
-      if (!getBiometricFlag('biometricLoginEnabled') || !refresh) return;
-      void setBiometricLoginCredential(state.user!.email, refresh).catch((error) => {
-        console.error('Could not update secure biometric login credentials:', error);
-      });
-    };
-    // Also synchronize once on mount: bootstrap may have rotated the token
-    // before the authenticated user state (and this listener) was established.
-    persistRotatedRefresh();
-    const unsubscribe = onSessionRefreshed(persistRotatedRefresh);
-    return unsubscribe;
-  }, [state.user?.email]);
+
 
   // Rapid 4401s across sockets mean the session is unrecoverable (fresh
   // tokens still rejected): stop recreating sockets instead of spinning.
@@ -190,7 +177,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       profileCompleted: profile.profile_completed !== undefined
         ? Boolean(profile.profile_completed)
         : (previous?.profileCompleted ?? true),
-      profilePicture: getImageUrl(profile.image ?? previous?.profilePicture),
+      profilePicture: getImageUrl(profile.image ?? profile.preference?.image ?? previous?.profilePicture),
       balance: wallet.balance ?? previous?.balance ?? '0',
       lockedBalance: wallet.locked_balance ?? previous?.lockedBalance ?? '0',
       availableBalance: wallet.available_balance ?? previous?.availableBalance ?? wallet.balance ?? '0',
@@ -285,20 +272,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setTimeout(() => reject(new Error('Auth bootstrap timed out')), 60000),
       );
       try {
-        // On a cold native-app launch, restore the rotating refresh token only
-        // after the device owner passes the biometric prompt. Web auth is untouched.
-        if (Capacitor.isNativePlatform() && !hasSessionToken() && getBiometricFlag('biometricLoginEnabled')) {
-          const savedCredential = await getBiometricLoginCredential();
-          if (savedCredential) {
-            setSessionRefresh(savedCredential.refreshToken);
-            const restored = await refreshAccessToken(API_BASE);
-            if (!restored) {
-              await clearBiometricLoginCredential();
-              setBiometricFlag('biometricLoginEnabled', false);
-            }
-          }
-        }
-
         const [profileResponse, balanceResponse] = await Promise.race([
           Promise.all([
             getRequest(ENDPOINTS.user),
@@ -435,15 +408,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       setSessionToken(response.access_token, response.refresh_token);
-      if (Capacitor.isNativePlatform() && getBiometricFlag('biometricLoginEnabled')) {
-        try {
-          await setBiometricLoginCredential(data.email, response.refresh_token);
-        } catch (error) {
-          console.error('Could not update the secure biometric login credential:', error);
-          setBiometricFlag('biometricLoginEnabled', false);
-        }
-      }
-
       await referral();
 
       // Strict probes: surface the real status (401/CORS/timeout) instead of
@@ -471,9 +435,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw new Error('Login succeeded but the authenticated profile could not be loaded.');
       }
 
+      const authenticatedUser = buildUser(profile, balance);
+      saveRememberedAccount({
+        email: authenticatedUser.email,
+        image: authenticatedUser.profilePicture || '',
+        firstName: authenticatedUser.firstName,
+        surname: authenticatedUser.surname,
+      });
       setState({
         isAuthenticated: true,
-        user: buildUser(profile, balance),
+        user: authenticatedUser,
         loading: false,
       });
       // Start the plans socket now that the memory token exists.
@@ -486,6 +457,45 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return error?.message || 'Login failed. Please try again.';
     }
   }, [buildUser, referral]);
+
+  const biometricLogin = useCallback(async (email: string, biometricToken: string) => {
+    setState((prev) => ({ ...prev, loading: true }));
+    setSessionToken(null);
+    try {
+      const response = await postRequest(ENDPOINTS.biometric_login, {
+        email: email.trim().toLowerCase(),
+        biometric_token: biometricToken,
+      });
+
+      if (!response?.access_token || !response?.refresh_token) {
+        const message = response?.detail || response?.message || response?.error;
+        throw new Error(typeof message === 'string' ? message : 'Fingerprint sign-in was not accepted.');
+      }
+
+      setSessionToken(response.access_token, response.refresh_token);
+      const [profileResponse, balanceResponse] = await Promise.all([
+        getRequestStrict(ENDPOINTS.user),
+        getRequestStrict(ENDPOINTS.balance),
+      ]);
+      const profile = unwrapResponse<any>(profileResponse);
+      const balance = unwrapResponse<any>(balanceResponse);
+      if (!profile?.email) throw new Error('Your BlueSea profile could not be loaded after fingerprint sign-in.');
+
+      const authenticatedUser = buildUser(profile, balance);
+      saveRememberedAccount({
+        email: authenticatedUser.email,
+        image: authenticatedUser.profilePicture || '',
+        firstName: authenticatedUser.firstName,
+        surname: authenticatedUser.surname,
+      });
+      setState({ isAuthenticated: true, user: authenticatedUser, loading: false });
+      resetPlansSocket();
+    } catch (error: any) {
+      setSessionToken(null);
+      setState({ isAuthenticated: false, user: null, loading: false });
+      throw new Error(error?.response?.data?.detail || error?.response?.data?.message || error?.message || 'Fingerprint sign-in failed.');
+    }
+  }, [buildUser]);
 
   const signup = useCallback(async (data: SignupFormData) => {
     setState((prev) => ({ ...prev, loading: true }));
@@ -547,8 +557,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       walletSocketRef.current?.close();
       walletSocketRef.current = null;
-      await clearBiometricLoginCredential();
-      setBiometricFlag('biometricLoginEnabled', false);
       setSessionToken(null);
       stopPlansSocket();
       setState({ isAuthenticated: false, user: null, loading: false });
@@ -604,9 +612,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw new Error('Google sign-in succeeded, but your BlueSea profile could not be loaded. Please try again.');
       }
 
+      const authenticatedUser = buildUser(profile, balance);
+      saveRememberedAccount({
+        email: authenticatedUser.email,
+        image: authenticatedUser.profilePicture || '',
+        firstName: authenticatedUser.firstName,
+        surname: authenticatedUser.surname,
+      });
       setState({
         isAuthenticated: true,
-        user: buildUser(profile, balance),
+        user: authenticatedUser,
         loading: false,
       });
       resetPlansSocket();
@@ -629,6 +644,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         ...state,
         initialized,
         login,
+        biometricLogin,
         signup,
         logout,
         googleLogin,

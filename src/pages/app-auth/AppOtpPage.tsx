@@ -35,7 +35,7 @@ export const AppOtpPage: React.FC = () => {
         otp: otp.trim(),
       });
 
-      if (response?.state !== false) {
+      if (response?.state === true || response?.data?.state === true) {
         const accessToken = response?.access_token || response?.data?.access_token || response?.access;
 
         if (accessToken) {
@@ -62,7 +62,7 @@ export const AppOtpPage: React.FC = () => {
       setResendMessage(null);
 
       const response = await postRequest(ENDPOINTS.sendOtp, { email: email.trim() });
-      if (response?.state !== false) {
+      if (response?.state === true || response?.data?.state === true) {
         setResendMessage('A new verification code has been sent to your email.');
       } else {
         setError(response?.message || 'Failed to resend verification code.');

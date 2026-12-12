@@ -19,7 +19,7 @@ import {
   openNotificationSettings,
 } from '@/services/appPush';
 import { ENDPOINTS } from '@/types';
-import { getSessionRefresh, getSessionToken } from '@/lib/session';
+import { getSessionToken } from '@/lib/session';
 import {
   promptBiometric as performBiometricPrompt,
   getBiometricAvailability,
@@ -27,8 +27,9 @@ import {
   setBiometricToken,
   getBiometricFlag,
   setBiometricFlag,
-  setBiometricLoginCredential,
-  clearBiometricLoginCredential,
+  getBiometricToken,
+  setBiometricLoginToken,
+  clearBiometricLoginToken,
 } from '@/lib/security/biometrics';
 import {
   User,
@@ -416,7 +417,7 @@ export function Settings() {
     } else if (action === 'disable') {
       try {
         await setBiometricToken('');
-        await clearBiometricLoginCredential();
+        await clearBiometricLoginToken();
       } catch {
         setPinErrorMessage('Could not clear secure biometric storage. Please try again.');
         return;
@@ -444,13 +445,19 @@ export function Settings() {
     if (!biometricEnabled || !isNative) return;
     const newValue = !biometricLoginEnabled;
     if (newValue) {
-      const refreshToken = getSessionRefresh();
-      if (!refreshToken || !user?.email) {
+      if (!user?.email) {
         showToast('Please sign in again before enabling biometric login.');
         return;
       }
       try {
-        await setBiometricLoginCredential(user.email, refreshToken);
+        // The payment-enrollment endpoint issues the device token used by
+        // /accounts/biometric/login/. Read it only after a fresh local prompt.
+        const biometricToken = await getBiometricToken();
+        if (!biometricToken) {
+          showToast('Fingerprint verification was not completed. Biometric login was not enabled.');
+          return;
+        }
+        await setBiometricLoginToken(user.email, biometricToken);
         setBiometricFlag('biometricLoginEnabled', true);
         setBiometricLoginEnabled(true);
         showToast('Biometric login enabled on this device.');
@@ -459,7 +466,7 @@ export function Settings() {
         showToast('Could not securely save biometric login. Please try again.');
       }
     } else {
-      await clearBiometricLoginCredential();
+      await clearBiometricLoginToken();
       setBiometricFlag('biometricLoginEnabled', false);
       setBiometricLoginEnabled(false);
     }

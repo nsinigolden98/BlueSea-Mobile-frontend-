@@ -3,11 +3,10 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { Fingerprint } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { useAuth } from '@/context/AuthContext';
-import { API_BASE } from '@/types';
-import { refreshAccessToken, setSessionRefresh } from '@/lib/session';
 import {
   getBiometricFlag,
-  getBiometricLoginCredential,
+  getBiometricLoginToken,
+  hasBiometricLoginToken,
   isBiometricSupported,
 } from '@/lib/security/biometrics';
 import { AppAuthLayout } from '../../components/app-auth/AppAuthLayout';
@@ -17,13 +16,14 @@ import { AppPasswordInput } from '../../components/app-auth/AppPasswordInput';
 import { AppAuthButton } from '../../components/app-auth/AppAuthButton';
 import { AppGoogleButton } from '../../components/app-auth/AppGoogleButton';
 import { validateGmail } from '../../utils/platform';
+import { getRememberedAccount } from '@/lib/rememberedAccount';
 
 export const AppLoginPage: React.FC = () => {
-  const { login, googleLogin, refreshUser } = useAuth();
+  const { login, googleLogin, biometricLogin } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => getRememberedAccount()?.email || '');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,8 +51,11 @@ export const AppLoginPage: React.FC = () => {
         return;
       }
 
-      const supported = await isBiometricSupported();
-      if (active) setBiometricAvailable(supported);
+      const [supported, credentialSaved] = await Promise.all([
+        isBiometricSupported(),
+        hasBiometricLoginToken(),
+      ]);
+      if (active) setBiometricAvailable(supported && credentialSaved);
     };
 
     void checkBiometricAvailability();
@@ -69,26 +72,15 @@ export const AppLoginPage: React.FC = () => {
     setBiometricMessage(null);
 
     try {
-      // This helper first verifies the user's biometric, then reads the
-      // refresh credential from the native Keychain/Keystore vault.
-      const credential = await getBiometricLoginCredential();
+      // The native secure read displays exactly one OS biometric prompt.
+      // Its server-issued device token is sent to the documented login endpoint.
+      const credential = await getBiometricLoginToken();
       if (!credential) {
         setBiometricMessage('Fingerprint sign-in was cancelled or not completed. You can sign in with your password instead.');
         return;
       }
 
-      setSessionRefresh(credential.refreshToken);
-      const restored = await refreshAccessToken(API_BASE);
-
-      if (!restored) {
-        setBiometricMessage('Your saved sign-in has expired. Please sign in with your email and password again.');
-        return;
-      }
-
-      await refreshUser();
-      // refreshUser updates the shared AuthContext after fetching the
-      // authenticated profile and wallet. Confirm that it actually succeeded
-      // before navigating away from the login form.
+      await biometricLogin(credential.email, credential.biometricToken);
       navigate('/dashboard');
     } catch (err: any) {
       console.error('Biometric login failed:', err);
@@ -96,7 +88,7 @@ export const AppLoginPage: React.FC = () => {
     } finally {
       setBiometricLoading(false);
     }
-  }, [biometricLoading, loading, googleLoading, refreshUser, navigate]);
+  }, [biometricLoading, loading, googleLoading, biometricLogin, navigate]);
 
   const handleNativeGoogleAuth = async (idToken: string) => {
     try {

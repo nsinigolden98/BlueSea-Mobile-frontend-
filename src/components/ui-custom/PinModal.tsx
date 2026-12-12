@@ -230,6 +230,7 @@ export function PinModal() {
 
     const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const biometricAttemptedRef = useRef(false);
+    const biometricPromptInFlightRef = useRef(false);
     // Bumped whenever the user leaves fingerprint mode (or re-enters it):
     // a native prompt that resolves afterwards is ignored — no surprise
     // auto-submit after the user chose "Use PIN instead".
@@ -253,6 +254,8 @@ export function PinModal() {
     // Fire the native fingerprint prompt for the current attempt.
     // success => submit with the enrolled token; cancel/failure => back to PIN.
     const runBiometricAttempt = async () => {
+      if (biometricPromptInFlightRef.current) return;
+      biometricPromptInFlightRef.current = true;
       const attempt = ++attemptIdRef.current;
       setIsProcessing(true);
       try {
@@ -274,6 +277,8 @@ export function PinModal() {
         setIsProcessing(false);
         setMode('pin');
         setMessage({ success: false, message: 'Fingerprint confirmation is unavailable. Enter your transaction PIN instead.' });
+      } finally {
+        biometricPromptInFlightRef.current = false;
       }
     };
 

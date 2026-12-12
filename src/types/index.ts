@@ -383,6 +383,7 @@ export const ENDPOINTS = {
   biometric_enable: `${API_BASE}/accounts/biometric/enable/`,
   biometric_disable: `${API_BASE}/accounts/biometric/disable/`,
   biometric_status: `${API_BASE}/accounts/biometric/status/`,
+  biometric_login: `${API_BASE}/accounts/biometric/login/`,
   phone_send_otp: `${API_BASE}/accounts/phone/send-otp/`,
   phone_verify_otp: `${API_BASE}/accounts/phone/verify-otp/`,
   pin_reset_request: `${API_BASE}/accounts/transaction/pin/request/`,
