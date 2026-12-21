@@ -78,7 +78,7 @@ interface CityApiResponse {
 
 export function Profile() {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { LoaderComponent, showLoader, hideLoader } = Loader();
 
@@ -162,7 +162,7 @@ export function Profile() {
   const populateFormStates = useCallback((data: UserProfileData) => {
     const pref = data.preference || {};
 
-    const activeImage = user?.profilePicture || data.image || pref.image || null;
+    const activeImage = data.image || pref.image || user?.profilePicture || null;
     setImagePreview(activeImage);
 
     setNicknameInput(pref.nickname || '');
@@ -313,6 +313,7 @@ export function Profile() {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const previousImage = imagePreview;
     const localPreviewUrl = URL.createObjectURL(file);
     setImagePreview(localPreviewUrl);
     setUploading(true);
@@ -325,10 +326,17 @@ export function Profile() {
       const response = await patchRequest(ENDPOINTS.user, formDataToSend);
       if (response) {
         await fetchUserProfile(true);
+        // Sync the latest backend image into AuthContext and the welcome-back
+        // account shown on the native authentication screen.
+        await refreshUser();
+      } else {
+        setImagePreview(previousImage);
       }
     } catch (error) {
       console.error('Failed to upload image:', error);
+      setImagePreview(previousImage);
     } finally {
+      URL.revokeObjectURL(localPreviewUrl);
       setUploading(false);
       hideLoader();
     }
