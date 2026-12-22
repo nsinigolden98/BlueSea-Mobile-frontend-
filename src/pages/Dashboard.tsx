@@ -80,7 +80,7 @@ export function Dashboard() {
           setSidebarOpen={setSidebarOpen}
         />
 
-        <main className="flex-1 min-h-0 p-3 md:p-6 overflow-y-auto z-10 scrollbar-none [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+        <main className="flex-1 min-h-0 pt-[calc(4rem+env(safe-area-inset-top))] pb-[calc(5rem+env(safe-area-inset-bottom))] px-3 md:px-6 md:pb-6 overflow-y-auto z-10 scrollbar-none [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
           <div className="max-w-4xl mx-auto space-y-3.5 md:space-y-5">
 
             {/* 1. BALANCE CARD & WALLET BUTTON */}
@@ -243,7 +243,7 @@ export function Dashboard() {
           </div>
         </main>
 
-        <div className="sticky bottom-0 z-30 shrink-0 md:hidden bg-white dark:bg-slate-900 border-t border-slate-200/80 dark:border-slate-800">
+        <div className="fixed bottom-0 left-0 right-0 z-30 md:hidden bg-white dark:bg-slate-900 border-t border-slate-200/80 dark:border-slate-800">
           <MobileBottomNavigation />
         </div>
       </div>
