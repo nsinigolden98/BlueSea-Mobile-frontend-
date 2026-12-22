@@ -4,49 +4,15 @@ interface AppAuthLayoutProps {
   children: React.ReactNode;
 }
 
+/**
+ * Native auth shell: safe-area aware, scrollable on compact phones, and never
+ * clips sign-in/sign-up content when keyboard or system bars reduce height.
+ */
 export const AppAuthLayout: React.FC<AppAuthLayoutProps> = ({ children }) => {
   return (
-    <div className="bluesea-auth-water-reveal min-h-screen w-full bg-[#0F172A] text-white flex flex-col justify-between px-6 py-8 font-sans antialiased selection:bg-[#00D1FF] selection:text-black">
-      <style>{`
-        @keyframes bs-auth-water-reveal {
-          0% { transform: translateY(0); }
-          100% { transform: translateY(-112vh); }
-        }
-        @keyframes bs-auth-water-wave-reveal {
-          0% { transform: translateY(0); }
-          100% { transform: translateY(-110vh); }
-        }
-        .bluesea-auth-water-reveal::before {
-          content: "";
-          position: fixed;
-          inset: 0;
-          z-index: 50;
-          pointer-events: none;
-          background: #1DA1F2;
-          animation: bs-auth-water-reveal 760ms cubic-bezier(.72,0,.22,1) 80ms forwards;
-        }
-        .bluesea-auth-water-reveal::after {
-          content: "";
-          position: fixed;
-          z-index: 51;
-          pointer-events: none;
-          left: -12%;
-          bottom: -38px;
-          width: 124%;
-          height: 78px;
-          border-radius: 48% 52% 0 0 / 70% 80% 0 0;
-          background: #1DA1F2;
-          animation: bs-auth-water-wave-reveal 760ms cubic-bezier(.72,0,.22,1) 80ms forwards;
-        }
-        @media (prefers-reduced-motion: reduce) {
-          .bluesea-auth-water-reveal::before,
-          .bluesea-auth-water-reveal::after {
-            animation-duration: .01ms;
-            animation-delay: 0ms;
-          }
-        }
-      `}</style>
-      <div className="w-full max-w-md mx-auto flex-1 flex flex-col justify-between">
+    <div className="box-border min-h-[100dvh] w-full overflow-x-hidden bg-[#0F172A] text-white font-sans antialiased selection:bg-[#00D1FF] selection:text-black"
+      style={{ paddingTop: 'max(1rem, env(safe-area-inset-top))', paddingBottom: 'max(1rem, env(safe-area-inset-bottom))' }}>
+      <div className="mx-auto flex min-h-[calc(100dvh-2rem)] w-full max-w-md flex-col justify-between gap-6 px-5 sm:px-6">
         {children}
       </div>
     </div>

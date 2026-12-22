@@ -1,4 +1,5 @@
 import React, { useContext, type ReactNode } from 'react';
+import logo from '@/components/ui-custom/logo.png';
 import { RefreshContext } from './RefreshContext';
 
 interface PullToRefreshProps {
@@ -20,13 +21,30 @@ export const PullToRefresh: React.FC<PullToRefreshProps> = ({ children }) => {
 
   // Calculate opacity as user pulls down
   const opacity = Math.min(pullDistance / 25, 1);
-  const showIndicator = isPulling || pullDistance > 0;
+  const showIndicator = isPulling || pullDistance > 0 || state.isRefreshing;
 
   // Translate down from outside top edge (-48px starting position off-screen)
-  const translateY = pullDistance - 48;
+  const translateY = state.isRefreshing ? 12 : pullDistance - 48;
+  const pageShift = isPulling ? Math.min(pullDistance * 0.38, 42) : 0;
 
   return (
-    <div className="relative w-full min-h-screen">
+    <div
+      className="relative w-full min-h-screen"
+      data-bluesea-refresh={isPulling ? 'pulling' : state.isRefreshing ? 'refreshing' : 'idle'}
+      style={{ '--bluesea-pull-shift': `${pageShift}px` } as React.CSSProperties}
+    >
+      <style>{`
+        [data-bluesea-refresh="pulling"] main.overflow-y-auto,
+        [data-bluesea-refresh="pulling"] main[class*="overflow-y-auto"] {
+          transform: translate3d(0, var(--bluesea-pull-shift), 0);
+          transition: none;
+        }
+        [data-bluesea-refresh="idle"] main.overflow-y-auto,
+        [data-bluesea-refresh="refreshing"] main.overflow-y-auto {
+          transform: translate3d(0, 0, 0);
+          transition: transform 240ms cubic-bezier(.2,.8,.2,1);
+        }
+      `}</style>
       {/* 
         1. FLOATING PULL INDICATOR 
         Begins outside the viewport top edge and slides downward seamlessly.
@@ -48,21 +66,10 @@ export const PullToRefresh: React.FC<PullToRefreshProps> = ({ children }) => {
               : 'border-gray-200 dark:border-gray-800 scale-100 text-sky-500'
           }`}
         >
-          {/* Rotating Spinner Arrow */}
-          <svg
-            className="w-5 h-5 transition-transform duration-75"
-            style={{ transform: `rotate(${rotation}deg)` }}
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-            strokeWidth="2.5"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-            />
-          </svg>
+          <div className="relative h-6 w-6 overflow-hidden rounded-md bg-white">
+            <img src={logo} alt="BlueSea" className="relative z-10 h-full w-full object-contain p-0.5" />
+            <span className="absolute inset-x-0 bottom-0 bg-sky-400/70" style={{ height: `${Math.min(rotation / 360 * 100, 100)}%` }} />
+          </div>
         </div>
       </div>
 

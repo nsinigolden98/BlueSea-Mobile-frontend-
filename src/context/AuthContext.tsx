@@ -16,7 +16,6 @@ import {
 import { hasSessionToken, onSessionRefreshed, refreshAccessToken, setSessionToken, getSessionRefresh } from '@/lib/session';
 import { Capacitor } from '@capacitor/core';
 import { saveRememberedAccount } from '@/lib/rememberedAccount';
-import { getBiometricFlag } from '@/lib/security/biometrics';
 import { createWalletWebSocket, type BalanceUpdate, type WalletConnected } from '@/services/walletWebSocket';
 import { createNotificationSocket, type ServerNotification } from '@/services/notificationSocket';
 import {
@@ -225,17 +224,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (!profile || typeof profile !== 'object' || !profile.email) return;
 
-      const refreshedUser = buildUser(profile, balance, state.user);
-      saveRememberedAccount({
-        email: refreshedUser.email,
-        image: refreshedUser.profilePicture || '',
-        firstName: refreshedUser.firstName,
-        surname: refreshedUser.surname,
-      });
       setState((prev) => ({
         ...prev,
         isAuthenticated: true,
-        user: refreshedUser,
+        user: buildUser(profile, balance, prev.user),
       }));
 
       // Cross-site JS cannot read the csrf cookie, so unsafe calls need the
@@ -247,7 +239,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch (error) {
       console.error('Failed to synchronize authenticated user state:', error);
     }
-  }, [buildUser, state.user]);
+  }, [buildUser]);
 
   const referral = useCallback(async () => {
     const refCode = getCookie('ref');
@@ -273,21 +265,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
 
     const loadUser = async () => {
-      // Never restore a cookie-backed native session when biometric login is
-      // enabled. The user must authenticate with the OS-protected credential.
-      if (Capacitor.isNativePlatform() && getBiometricFlag('biometricLoginEnabled')) {
-        setSessionToken(null);
-        if (!cancelled) {
-          setState({ isAuthenticated: false, user: null, loading: false });
-        }
-        return;
-      }
-
       // Safety: a stalled tunnel must never leave `loading:true` forever
       // (the dashboard guard renders <AuthLoader/> while loading). Race the
       // probes against a timeout so the app always settles to logged-out.
       const timeout = new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('Auth bootstrap timed out')), 60000),
+        setTimeout(() => reject(new Error('Auth bootstrap timed out')), 15000),
       );
       try {
         const [profileResponse, balanceResponse] = await Promise.race([

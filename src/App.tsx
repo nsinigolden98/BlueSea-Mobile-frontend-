@@ -1,5 +1,4 @@
 import { useEffect } from 'react';
-import { Capacitor } from '@capacitor/core';
 import { BrowserRouter, Navigate, Route, Routes, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AuthProvider } from '@/context/AuthContext';
 import { ThemeProvider } from '@/context/ThemeContext';
@@ -154,7 +153,7 @@ function ProtectedRoute({ children, allowIncomplete = false }: {
   const { isAuthenticated, initialized, user } = useAuth();
   const location = useLocation();
   if (!initialized) return <AuthLoader />;
-  if (!isAuthenticated) return <Navigate to={Capacitor.isNativePlatform() ? '/app-auth' : '/login'} replace />;
+  if (!isAuthenticated) return <Navigate to="/login" />;
   const needsNameStep = user != null && user.profileCompleted === false;
   if (needsNameStep && !allowIncomplete && location.pathname !== '/complete-profile') {
     return <Navigate to="/complete-profile" replace />;
