@@ -209,7 +209,7 @@ export const RefreshProvider: React.FC<RefreshProviderProps> = ({
   return (
     <RefreshContext.Provider value={contextValue}>
       <LoaderComponent />
-      <div className="w-full min-h-screen">
+      <div className="w-full min-h-screen" data-refresh-key={refreshKey}>
         {children}
       </div>
     </RefreshContext.Provider>
