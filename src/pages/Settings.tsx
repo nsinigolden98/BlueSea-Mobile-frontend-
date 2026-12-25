@@ -490,7 +490,7 @@ export function Settings() {
   ];
 
   return (
-    <div className="h-screen bg-slate-50 dark:bg-slate-900 flex overflow-hidden">
+    <div className="h-[100dvh] min-h-0 bg-slate-50 dark:bg-slate-900 flex overflow-hidden">
       <style dangerouslySetInnerHTML={{ __html: `
         .scrollbar-hide::-webkit-scrollbar { display: none; }
         .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
@@ -512,7 +512,7 @@ export function Settings() {
         </div>
 
         {/* SCROLLABLE MAIN CONTENT AREA */}
-        <main className="flex-1 p-4 md:p-6 overflow-y-auto scrollbar-hide z-10">
+        <main className="min-h-0 flex-1 p-4 pb-6 md:p-6 overflow-y-auto overscroll-y-contain scrollbar-hide z-10">
           <div className="max-w-4xl mx-auto space-y-6">
             
             {/* Error Banner for PIN validation */}
@@ -610,7 +610,9 @@ export function Settings() {
               <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
             </button>
 
-            {/* APP DOWNLOAD
+            {!isNative && (
+              <>
+                {/* APP DOWNLOAD
                 Opens the existing public download page. Keep this separate from
                 account settings so users can find the app download quickly. */}
             <section
@@ -651,6 +653,10 @@ export function Settings() {
                 </button>
               </div>
             </section>
+              </>
+            )}
+
+
 
             {/* PRIVILEGED WORKSPACE
                 Visibility is controlled by the backend's is_staff / is_admin flags.
@@ -1381,7 +1387,7 @@ export function Settings() {
         </main>
 
         {/* MOBILE BOTTOM NAVIGATION */}
-        <div className="sticky bottom-0 z-30 shrink-0 md:hidden bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800">
+        <div className="sticky bottom-0 z-30 shrink-0 border-t border-slate-100 bg-white dark:border-slate-800 dark:bg-slate-900 md:hidden">
           <MobileBottomNavigation />
         </div>
 

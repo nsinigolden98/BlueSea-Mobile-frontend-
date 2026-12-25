@@ -1,5 +1,6 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '@/context/AuthContext';
 import {
   Sidebar,
   BalanceCard,
@@ -8,15 +9,17 @@ import {
 } from '@/components/ui-custom';
 import { DashboardHeader } from '@/components/ui-custom/DashboardHeader';
 import { DashboardPrimaryActions } from '@/components/ui-custom/DashboardPrimaryActions';
-import { TransactionsData } from '@/data';
+import { preloadDashboardData } from '@/data';
 import { MobileBottomNavigation } from '@/components/navigation/MobileBottomNavigation';
 import { type Transaction } from '@/types';
+import { useRefresh } from '@/components/refresh/useRefresh';
 import { ChevronRight, Wallet, Ticket, LayoutGrid, Award } from 'lucide-react';
 
 export function Dashboard() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const navigate = useNavigate();
+  const { refreshUser } = useAuth();
 
   const [showBalance, setShowBalance] = useState(() => {
     const savedState = localStorage.getItem('dashboard_showBalance');
@@ -27,18 +30,31 @@ export function Dashboard() {
     localStorage.setItem('dashboard_showBalance', String(showBalance));
   }, [showBalance]);
 
-  useEffect(() => {
-    const loadData = async () => {
-      try {
-        const data = await TransactionsData();
-        setTransactions(data);
-      } catch (error) {
-        console.error('Sync failed:', error);
-      }
-    };
+  const loadDashboardData = useCallback(async (forceRefresh = false) => {
+    try {
+      const [data] = await Promise.all([
+        preloadDashboardData(forceRefresh),
+        forceRefresh
+          ? refreshUser().catch((error: unknown) => {
+              console.error('Dashboard wallet refresh failed:', error);
+            })
+          : Promise.resolve(),
+      ]);
+      setTransactions(data.transactions);
+      window.dispatchEvent(new CustomEvent('app:transactions-updated', { detail: data.transactions }));
+      window.dispatchEvent(new CustomEvent('app:dashboard-preload-updated', { detail: data }));
+    } catch (error) {
+      console.error('Dashboard data refresh failed:', error);
+    }
+  }, [refreshUser]);
 
-    loadData();
-  }, []);
+  useEffect(() => {
+    void loadDashboardData();
+  }, [loadDashboardData]);
+
+  // Refresh wallet-linked dashboard summaries, reward balance, notifications,
+  // and transactions together without remounting the page.
+  useRefresh(() => loadDashboardData(true));
 
   const weeklyStats = useMemo(() => {
     const oneWeekAgo = new Date();
@@ -67,20 +83,20 @@ export function Dashboard() {
   ];
 
   return (
-    <div className="h-[100dvh] max-h-[100dvh] min-h-0 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 flex overflow-hidden transition-colors duration-300">
+    <div className="h-[100dvh] min-h-0 w-full bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 flex overflow-hidden transition-colors duration-300">
       <Sidebar
         isOpen={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
       />
 
-      <div className="flex-1 flex flex-col h-full min-h-0 min-w-0 bg-slate-50 dark:bg-slate-900 transition-colors duration-300 relative overflow-x-hidden">
+      <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-slate-50 transition-colors duration-300 dark:bg-slate-900">
 
         <DashboardHeader
           sidebarOpen={sidebarOpen}
           setSidebarOpen={setSidebarOpen}
         />
 
-        <main className="flex-1 min-h-0 pt-[calc(4rem+env(safe-area-inset-top))] pb-[calc(5rem+env(safe-area-inset-bottom))] px-3 md:px-6 md:pb-6 overflow-y-auto z-10 scrollbar-none [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+        <main className="relative z-10 min-h-0 flex-1 overflow-y-auto overscroll-y-contain p-3 pb-6 md:p-6 scrollbar-none [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
           <div className="max-w-4xl mx-auto space-y-3.5 md:space-y-5">
 
             {/* 1. BALANCE CARD & WALLET BUTTON */}
@@ -237,13 +253,13 @@ export function Dashboard() {
               </div>
 
               <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-1 shadow-2xs">
-                <TransactionList />
+                <TransactionList refreshOnMount={false} />
               </div>
             </section>
           </div>
         </main>
 
-        <div className="fixed bottom-0 left-0 right-0 z-30 md:hidden bg-white dark:bg-slate-900 border-t border-slate-200/80 dark:border-slate-800">
+        <div className="sticky bottom-0 z-30 shrink-0 border-t border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900 md:hidden">
           <MobileBottomNavigation />
         </div>
       </div>

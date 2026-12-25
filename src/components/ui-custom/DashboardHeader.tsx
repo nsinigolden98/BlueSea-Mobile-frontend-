@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Bell, Headset, Menu } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { useAuth } from '@/context/AuthContext';
-import { getRequest, ENDPOINTS } from '@/types';
+import { getDashboardUnreadCount } from '@/data';
 import { cn } from '@/lib/utils';
 //import { PayLinkHeaderButton } from './PayLinkHeaderButton';
 
@@ -26,28 +26,27 @@ export function DashboardHeader({
 
   // 100% preservation of existing notification logic
   useEffect(() => {
-    const fetchUnreadCount = async () => {
-      try {
-        const response = await getRequest(
-          `${ENDPOINTS.notifications}?is_read=false&page_size=1`
-        );
-
-        if (response && response.count !== undefined) {
-          setUnreadCount(response.count);
-        } else if (response && response.unread_count !== undefined) {
-          setUnreadCount(response.unread_count);
-        }
-      } catch (error) {
-        console.error('Failed to fetch notification count:', error);
-      }
+    let active = true;
+    const fetchUnreadCount = async (forceRefresh = false) => {
+      const count = await getDashboardUnreadCount(forceRefresh);
+      if (active) setUnreadCount(count);
+    };
+    const handlePreloadedDashboardData = (event: Event) => {
+      const detail = (event as CustomEvent<{ unreadCount?: number }>).detail;
+      if (typeof detail?.unreadCount === 'number') setUnreadCount(detail.unreadCount);
     };
 
-    fetchUnreadCount();
+    void fetchUnreadCount();
+    window.addEventListener('app:dashboard-preload-updated', handlePreloadedDashboardData);
 
-    // Refresh every 30 seconds
-    const interval = setInterval(fetchUnreadCount, 30000);
+    // Refresh the badge every 30 seconds without bypassing the shared preload cache.
+    const interval = window.setInterval(() => { void fetchUnreadCount(true); }, 30000);
 
-    return () => clearInterval(interval);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener('app:dashboard-preload-updated', handlePreloadedDashboardData);
+    };
   }, []);
 
   // Helper to extract clean initials if no profile picture exists
@@ -61,7 +60,7 @@ export function DashboardHeader({
   return (
     <header
       className={cn(
-        'fixed top-0 left-0 right-0 z-40 w-full',
+        'sticky top-0 z-40 w-full pt-[env(safe-area-inset-top)]',
         // Premium Glass UI - Semi-transparent background, backdrop blur, soft shadows & borders
         'bg-white/70 dark:bg-slate-900/70',
         'backdrop-blur-xl md:backdrop-blur-2xl',

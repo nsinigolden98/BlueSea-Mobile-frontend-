@@ -90,8 +90,15 @@ export function GroupPayment() {
   const [editSubNumber, setEditSubNumber] = useState('');
   const [editingSubNumber, setEditingSubNumber] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<'choose' | 'pin'>('choose');
+  const [paymentStatusUncertain, setPaymentStatusUncertain] = useState(false);
   const [processingPayment, setProcessingPayment] = useState(false);
+  const paymentInFlightRef = useRef(false);
   const [filter, setFilter] = useState<'all' | 'pending' | 'completed' | 'failed' | 'canceled'>('pending');
+
+  useEffect(() => {
+    setPaymentStatusUncertain(false);
+  }, [selectedGroup?.id]);
 
   const progressPercentage = selectedGroup ? (selectedGroup.current_amount / selectedGroup.target_amount) * 100 : 0;
   const isProgressComplete = progressPercentage >= 100;
@@ -399,8 +406,9 @@ export function GroupPayment() {
       return true;
     }
 
-    const failureMessage = response?.error || response?.detail || response?.message || 'Payment was not confirmed. Check your transaction history before trying again.';
+    const failureMessage = response?.error || response?.detail || response?.message || 'Payment status could not be confirmed. Check your transaction history before trying again.';
     if (biometricToken && /fingerprint.*(expired|invalid|revoked)|biometric.*(expired|invalid|revoked|unauthori[sz]ed)|token.*(expired|invalid|revoked)/i.test(String(failureMessage))) {
+      setPaymentMethod('pin');
       setBiometricFlag('biometricEnabled', false);
       setBiometricFlag('biometricPaymentEnabled', false);
       try {
@@ -409,6 +417,13 @@ export function GroupPayment() {
         console.error('Could not clear rejected group-payment fingerprint token:', storageError);
       }
       showToast('Fingerprint authorization is no longer valid. Use your transaction PIN for this payment and re-enroll fingerprint payments in Settings.');
+      return false;
+    }
+
+    const isDefinitiveFailure = response?.success === false || response?.state === false || Boolean(response?.error || response?.detail);
+    if (!isDefinitiveFailure) {
+      setPaymentStatusUncertain(true);
+      showToast('Payment status could not be confirmed. Check your transaction history before attempting another payment.');
       return false;
     }
 
@@ -421,39 +436,53 @@ export function GroupPayment() {
       showToast('Please enter your 4-digit transaction PIN, or use fingerprint confirmation.');
       return;
     }
-    if (processingPayment) return;
+    if (processingPayment || paymentInFlightRef.current) return;
 
+    paymentInFlightRef.current = true;
     setProcessingPayment(true);
     showLoader();
     try {
       await submitGroupPayment();
     } catch (error) {
       console.error('Group payment failed:', error);
-      showToast('The payment request could not be completed. Check your transaction history before trying again.');
+      setPaymentStatusUncertain(true);
+      showToast('Payment status could not be confirmed. Check your transaction history before attempting another payment.');
     } finally {
       hideLoader();
+      paymentInFlightRef.current = false;
       setProcessingPayment(false);
     }
   };
 
   const handleFingerprintGroupPayment = async () => {
-    if (!biometricPaymentActive() || processingPayment) return;
+    if (!biometricPaymentActive() || processingPayment || paymentInFlightRef.current) return;
+    paymentInFlightRef.current = true;
     setProcessingPayment(true);
     showLoader();
+    let biometricConfirmed = false;
     try {
       // The secure credential read displays the native fingerprint prompt.
       const token = await getBiometricToken();
       if (!token) {
-        showToast('Your secure fingerprint payment token is unavailable. Enter your transaction PIN instead.');
+        setPaymentMethod('pin');
+        showToast('Fingerprint confirmation was cancelled or unavailable. Enter your transaction PIN instead.');
         return;
       }
 
+      biometricConfirmed = true;
       await submitGroupPayment(token);
     } catch (error) {
       console.error('Fingerprint group payment failed:', error);
-      showToast('Fingerprint payment could not be completed. You can use your transaction PIN instead.');
+      if (biometricConfirmed) {
+        setPaymentStatusUncertain(true);
+        showToast('Payment status could not be confirmed. Check your transaction history before attempting another payment.');
+      } else {
+        setPaymentMethod('pin');
+        showToast('Fingerprint confirmation was cancelled or unavailable. Enter your transaction PIN instead.');
+      }
     } finally {
       hideLoader();
+      paymentInFlightRef.current = false;
       setProcessingPayment(false);
     }
   };
@@ -689,6 +718,8 @@ export function GroupPayment() {
                   {selectedGroup.my_role === 'owner' && selectedGroup.status === 'pending' && (
                   <Button 
                     onClick={() => {
+                      setPaymentMethod('choose');
+                      setPinPay({ payment_pin: ['', '', '', ''] });
                       setShowPaymentModal(true);
                     }}
                     disabled={!isProgressComplete}
@@ -827,61 +858,100 @@ export function GroupPayment() {
                         ₦{selectedGroup?.target_amount?.toLocaleString()}
                       </p>
                     </div>
-                    {biometricPaymentActive() && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={handleFingerprintGroupPayment}
-                        disabled={processingPayment}
-                        className="w-full border-sky-200 text-sky-700 hover:bg-sky-50 dark:border-sky-900 dark:text-sky-300 dark:hover:bg-sky-950/30"
-                      >
-                        <Fingerprint className="mr-2 h-4 w-4" />
-                        Pay with fingerprint
-                      </Button>
+                    {paymentStatusUncertain ? (
+                      <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-900/60 dark:bg-amber-950/20">
+                        <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">Payment status needs checking</p>
+                        <p className="text-xs leading-relaxed text-amber-700 dark:text-amber-400">We could not confirm the result of the last request. Check your transaction history before making another payment. Another attempt is paused to help prevent a duplicate charge.</p>
+                        <Button
+                          type="button"
+                          onClick={() => {
+                            setShowPaymentModal(false);
+                            navigate('/transaction-history');
+                          }}
+                          className="w-full bg-sky-500 text-white hover:bg-sky-600"
+                        >
+                          View transaction history
+                        </Button>
+                        <Button type="button" variant="outline" onClick={() => setShowPaymentModal(false)} className="w-full">Close</Button>
+                      </div>
+                    ) : paymentMethod === 'choose' ? (
+                      <div className="space-y-3 pt-2">
+                        <p className="text-center text-sm text-slate-500 dark:text-slate-400">Choose how you want to confirm this payment.</p>
+                        <Button
+                          type="button"
+                          onClick={() => setPaymentMethod('pin')}
+                          className="h-12 w-full rounded-xl bg-sky-500 font-semibold text-white hover:bg-sky-600"
+                        >
+                          Pay with PIN
+                        </Button>
+                        {biometricPaymentActive() && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={handleFingerprintGroupPayment}
+                            disabled={processingPayment}
+                            className="h-12 w-full rounded-xl border-sky-200 font-semibold text-sky-700 hover:bg-sky-50 dark:border-sky-900 dark:text-sky-300 dark:hover:bg-sky-950/30"
+                          >
+                            <Fingerprint className="mr-2 h-4 w-4" />
+                            Pay with fingerprint
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          onClick={() => setShowPaymentModal(false)}
+                          className="w-full"
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    ) : (
+                      <>
+                        <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300">
+                          Enter your 4-digit transaction PIN
+                        </label>
+                        <div className="flex gap-3 justify-center">
+                          {[0, 1, 2, 3].map((index) => (
+                            <input
+                              key={index}
+                              type="password"
+                              id={`payment_pin${index}`}
+                              inputMode="numeric"
+                              maxLength={1}
+                              value={pinPay.payment_pin[index]}
+                              onChange={(e) => handlePaymentPinChange('payment_pin', index, e.target.value)}
+                              onKeyDown={(e) => handlePaymentPinKeyDown('payment_pin', index, e)}
+                              disabled={processingPayment}
+                              className={cn(
+                                'h-14 w-14 rounded-xl border-2 text-center text-2xl font-bold outline-none transition-all',
+                                'border-slate-200 bg-white text-slate-800 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20',
+                                'dark:border-slate-700 dark:bg-slate-800 dark:text-white'
+                              )}
+                            />
+                          ))}
+                        </div>
+                        <div className="flex gap-3">
+                          <Button
+                            variant="outline"
+                            disabled={processingPayment}
+                            onClick={() => {
+                              setPaymentMethod('choose');
+                              setPinPay({ payment_pin: ['', '', '', ''] });
+                            }}
+                            className="flex-1"
+                          >
+                            Back
+                          </Button>
+                          <Button
+                            onClick={handleCompletePayment}
+                            disabled={processingPayment || pinPay.payment_pin.join('').length !== 4}
+                            className="flex-1 bg-sky-500 hover:bg-sky-600"
+                          >
+                            {processingPayment ? 'Processing...' : `Pay ₦${selectedGroup?.target_amount?.toLocaleString()}`}
+                          </Button>
+                        </div>
+                      </>
                     )}
-                    <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300">
-                      Or enter your transaction PIN
-                    </label>
-                    <div className="flex gap-3 justify-center">
-                      {[0, 1, 2, 3].map((index) => (
-                        <input
-                          key={index}
-                          type="password"
-                          id={`payment_pin${index}`}
-                          inputMode="numeric"
-                          maxLength={1}
-                          value={pinPay['payment_pin'][index]}
-                          onChange={(e) => handlePaymentPinChange('payment_pin', index, e.target.value)}
-                          onKeyDown={(e) => handlePaymentPinKeyDown('payment_pin', index, e)}
-                          className={cn(
-                            'w-14 h-14 text-center text-2xl font-bold rounded-xl',
-                            'border-2 border-slate-200 dark:border-slate-700',
-                            'focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20',
-                            'bg-white dark:bg-slate-800 text-slate-800 dark:text-white',
-                            'outline-none transition-all'
-                          )}
-                        />
-                      ))}
-                    </div>
-                    <div className="flex gap-3">
-                      <Button
-                        variant="outline"
-                        onClick={() => {
-                          setShowPaymentModal(false);
-                          setPinPay({ payment_pin: ['', '', '', ''] });
-                        }}
-                        className="flex-1"
-                      >
-                        Cancel
-                      </Button>
-                      <Button
-                        onClick={handleCompletePayment}
-                        disabled={processingPayment || pinPay.payment_pin.join('').length !== 4}
-                        className="flex-1 bg-sky-500 hover:bg-sky-600"
-                      >
-                        {processingPayment ? 'Processing...' : `Pay ₦${selectedGroup?.target_amount?.toLocaleString()}`}
-                      </Button>
-                    </div>
                   </div>
                 </div>
               </div>

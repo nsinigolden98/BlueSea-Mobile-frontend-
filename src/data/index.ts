@@ -37,30 +37,101 @@ export const services: Service[] = [
   { id: '13', name: 'BlueSpere', icon: 'Orbit', category: 'Value Added' },
 ]; */
    
-export const TransactionsData= async ():Promise<Transaction[]> => {
-  try {
-    const response = await getRequest(ENDPOINTS.history);
-    
-    const page_length = Math.ceil(response.count / 5);
+let transactionsDataRequest: Promise<Transaction[]> | null = null;
 
-    // Create an array of page numbers [1, 2, 3...]
-    const pages = Array.from({ length: page_length }, (_, i) => i + 1);
+export const TransactionsData = (forceRefresh = false): Promise<Transaction[]> => {
+  if (!forceRefresh && transactionsDataRequest) return transactionsDataRequest;
 
-    // Fetch all pages in parallel (much faster than a sequential for-loop)
-    const pageResults = await Promise.all(
-      pages.map(page => getRequest(`${ENDPOINTS.history}?page=${page}`))
-    );
-    
+  const request = (async () => {
+    try {
+      const response = await getRequest(ENDPOINTS.history);
+      const count = Number(response?.count || 0);
+      const pageLength = Math.ceil(count / 5);
+      const pages = Array.from({ length: pageLength }, (_, index) => index + 1);
+      const pageResults = await Promise.all(
+        pages.map((page) => getRequest(`${ENDPOINTS.history}?page=${page}`))
+      );
+      return pageResults
+        .flatMap((page) => Array.isArray(page?.results) ? page.results : [])
+        .filter((item): item is Transaction => item !== undefined && item !== null);
+    } catch (error) {
+      console.error('Failed to fetch transactions:', error);
+      return null;
+    }
+  })();
 
-    // Flatten all results into a single array and filter out any empty/undefined entries
-    const allData = pageResults
-      .flatMap(page => page.results)
-      .filter(item => item !== undefined);
-    return allData;
-  } catch (error) {
-    console.error("Failed to fetch transactions:", error);
-    return []; // Return empty array on failure to prevent UI crashes
-  }
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timeoutId = setTimeout(() => resolve(null), 15_000);
+  });
+  transactionsDataRequest = Promise.race([request, timeout]).then((result) => {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+    if (result === null) {
+      transactionsDataRequest = null;
+      console.warn('Dashboard transaction preload timed out; it can be retried on refresh.');
+      return [];
+    }
+    return result;
+  });
+
+  return transactionsDataRequest;
+};
+
+
+let dashboardRewardBalanceRequest: Promise<number> | null = null;
+let dashboardUnreadCountRequest: Promise<number> | null = null;
+
+export const getDashboardRewardBalance = (forceRefresh = false): Promise<number> => {
+  if (!forceRefresh && dashboardRewardBalanceRequest) return dashboardRewardBalanceRequest;
+  const request = getRequest(ENDPOINTS.bonus_summary)
+    .then((response) => Number(response?.data?.current_points ?? 0))
+    .catch((error: unknown) => {
+      console.error('Failed to preload dashboard reward balance:', error);
+      return 0;
+    });
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<number>((resolve) => {
+    timeoutId = setTimeout(() => resolve(0), 10_000);
+  });
+  dashboardRewardBalanceRequest = Promise.race([request, timeout]).then((balance) => {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+    return balance;
+  });
+  return dashboardRewardBalanceRequest;
+};
+
+export const getDashboardUnreadCount = (forceRefresh = false): Promise<number> => {
+  if (!forceRefresh && dashboardUnreadCountRequest) return dashboardUnreadCountRequest;
+  const request = getRequest(`${ENDPOINTS.notifications}?is_read=false&page_size=1`)
+    .then((response) => Number(response?.count ?? response?.unread_count ?? 0))
+    .catch((error: unknown) => {
+      console.error('Failed to preload dashboard notification count:', error);
+      return 0;
+    });
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<number>((resolve) => {
+    timeoutId = setTimeout(() => resolve(0), 10_000);
+  });
+  dashboardUnreadCountRequest = Promise.race([request, timeout]).then((count) => {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+    return count;
+  });
+  return dashboardUnreadCountRequest;
+};
+
+export interface DashboardPreloadData {
+  transactions: Transaction[];
+  rewardBalance: number;
+  unreadCount: number;
+}
+
+export const preloadDashboardData = async (forceRefresh = false): Promise<DashboardPreloadData> => {
+  const [transactions, rewardBalance, unreadCount] = await Promise.all([
+    TransactionsData(forceRefresh),
+    getDashboardRewardBalance(forceRefresh),
+    getDashboardUnreadCount(forceRefresh),
+  ]);
+  return { transactions, rewardBalance, unreadCount };
 };
 
 

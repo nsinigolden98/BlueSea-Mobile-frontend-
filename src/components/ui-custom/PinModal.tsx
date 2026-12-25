@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { ENDPOINTS, postRequest } from '@/types';
 import { Loader } from '@/components/ui-custom';
 import { cn } from '@/lib/utils';
@@ -147,11 +147,16 @@ export function PinModal() {
     const confirmation = useBiometric
       ? { biometric_token: biometricToken }
       : { transaction_pin: encryptedPin };
+    // Strip any caller-supplied confirmation fields first so a request can
+    // never accidentally send both a PIN and a biometric token.
+    const safeValue = { ...(value as Record<string, unknown>) };
+    delete safeValue.transaction_pin;
+    delete safeValue.biometric_token;
     // Biometric enrollment endpoints accept only the encrypted transaction PIN;
     // modal labels/titles are UI metadata and must never be sent to the API.
     const payload = type === 'enable-biometric' || type === 'disable-biometric'
       ? confirmation
-      : { ...value, ...confirmation };
+      : { ...safeValue, ...confirmation };
 
     const TRANSACTION_MAP: Record<string, () => Promise<any>> = {
       'verify-pin': async () => {
@@ -220,17 +225,20 @@ export function PinModal() {
     return await action();
   };
 
-  const PinComponent = ({ type, value, onSuccess, onError, onFailure }: PinComponentProps) => {
+  // Keep the returned component identity stable while the same payment modal is
+  // open. This prevents parent state updates from remounting it and resetting
+  // the single-flight biometric prompt guard.
+  const PinComponent = useMemo(() => function PinComponent({ type, value, onSuccess, onError, onFailure }: PinComponentProps) {
+    const canUseBiometric = BIOMETRIC_PAYMENT_TYPES.has(type) && biometricPaymentActive();
     const [pin, setPin] = useState<string>('');
     const [visibleDigitIndex, setVisibleDigitIndex] = useState<number | null>(null);
     const [isProcessing, setIsProcessing] = useState(false);
-    // Which confirmation method the modal is offering right now.
-    // 'fingerprint' => native prompt view; 'pin' => keypad.
-    const [mode, setMode] = useState<'fingerprint' | 'pin'>('pin');
+    // Users explicitly choose a confirmation method before native auth starts.
+    const [mode, setMode] = useState<'choose' | 'fingerprint' | 'pin'>(canUseBiometric ? 'choose' : 'pin');
 
     const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const biometricAttemptedRef = useRef(false);
     const biometricPromptInFlightRef = useRef(false);
+    const transactionInFlightRef = useRef(false);
     // Bumped whenever the user leaves fingerprint mode (or re-enters it):
     // a native prompt that resolves afterwards is ignored — no surprise
     // auto-submit after the user chose "Use PIN instead".
@@ -249,9 +257,7 @@ export function PinModal() {
       hidePinModal();
     };
 
-    const canUseBiometric = BIOMETRIC_PAYMENT_TYPES.has(type) && biometricPaymentActive();
-
-    // Fire the native fingerprint prompt for the current attempt.
+    // Fire the native fingerprint prompt only after an explicit user action.
     // success => submit with the enrolled token; cancel/failure => back to PIN.
     const runBiometricAttempt = async () => {
       if (biometricPromptInFlightRef.current) return;
@@ -282,35 +288,17 @@ export function PinModal() {
       }
     };
 
-    const switchToPin = () => {
-      attemptIdRef.current += 1; // invalidate any in-flight prompt
-      setIsProcessing(false);
-      setMode('pin');
-    };
-
     const switchToFingerprint = () => {
+      if (!canUseBiometric || isProcessing || biometricPromptInFlightRef.current) return;
       setMode('fingerprint');
       void runBiometricAttempt();
     };
 
-    // Mobile: open the payment modal in fingerprint mode and prompt
-    // immediately. Cancel/failure lands on the keypad; the user can also
-    // flip between the two methods explicitly while the modal is open.
-    useEffect(() => {
-      if (!modalData.visible) {
-        biometricAttemptedRef.current = false;
-        return;
-      }
-
-      if (canUseBiometric && !biometricAttemptedRef.current) {
-        biometricAttemptedRef.current = true;
-        setMode('fingerprint');
-        void runBiometricAttempt();
-      } else if (!canUseBiometric) {
-        setMode('pin');
-      }
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [modalData.visible, type]);
+    const switchToPin = () => {
+      attemptIdRef.current += 1;
+      setIsProcessing(false);
+      setMode('pin');
+    };
 
     // Keypad Logic: Accepts 0-9 and Backspace
     const handleKeyPress = useCallback((key: string) => {
@@ -359,6 +347,8 @@ export function PinModal() {
     // Shared confirmation runner: PIN keypad and fingerprint both land
     // here — the only difference is what stands in for the PIN.
     const finishWith = async (rawPin: string | null, biometricToken: string) => {
+      if (transactionInFlightRef.current) return;
+      transactionInFlightRef.current = true;
       setIsProcessing(true);
       showLoader();
 
@@ -432,11 +422,13 @@ export function PinModal() {
         setMessage(failure);
         if (onError) onError(failure);
         else if (onFailure) onFailure(failure);
+      } finally {
+        transactionInFlightRef.current = false;
       }
     };
 
     const makeTransaction = () => {
-      if (pin.length !== 4 || isProcessing) return;
+      if (pin.length !== 4 || isProcessing || transactionInFlightRef.current) return;
       void finishWith(pin, '');
     };
 
@@ -463,7 +455,7 @@ export function PinModal() {
           {/* Header & Context */}
           <div className="text-center space-y-1 mb-6">
             <h2 className="text-xl font-bold text-slate-800 dark:text-white">
-              {mode === 'fingerprint' ? 'Fingerprint Confirmation' : 'Transaction PIN'}
+              {mode === 'fingerprint' ? 'Fingerprint Confirmation' : mode === 'choose' ? 'Confirm Payment' : 'Transaction PIN'}
             </h2>
             <p className="text-sm font-medium text-slate-500 dark:text-slate-400">{displayTitle}</p>
             
@@ -481,9 +473,36 @@ export function PinModal() {
             </div>
           </div>
 
-          {mode === 'fingerprint' ? (
-            /* Fingerprint view: the native prompt sits on top of this;
-               cancel/failure flips us to the PIN keypad below. */
+          {mode === 'choose' ? (
+            <div className="space-y-3">
+              <p className="pb-2 text-center text-sm text-slate-500 dark:text-slate-400">
+                Choose how you want to securely confirm this payment.
+              </p>
+              <Button
+                type="button"
+                className="h-14 w-full rounded-2xl bg-sky-500 text-base font-semibold text-white transition-colors hover:bg-sky-600"
+                onClick={() => setMode('pin')}
+              >
+                Pay with PIN
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className="h-14 w-full rounded-2xl border-sky-200 text-base font-semibold text-sky-700 transition-colors hover:bg-sky-50 dark:border-sky-900 dark:text-sky-300 dark:hover:bg-sky-950/30"
+                onClick={switchToFingerprint}
+              >
+                Pay with fingerprint
+              </Button>
+              <button
+                type="button"
+                onClick={handleCancel}
+                className="h-10 w-full text-sm font-medium text-slate-500 transition-colors hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : mode === 'fingerprint' ? (
+            /* The operating-system prompt is launched only by the button above. */
             <div className="space-y-6">
               <div className="flex flex-col items-center gap-3 py-6">
                 <div className="w-20 h-20 rounded-full bg-sky-50 dark:bg-sky-500/10 flex items-center justify-center">
@@ -614,7 +633,7 @@ export function PinModal() {
         <LoaderComponent />
       </div>
     );
-  };
+  }, [modalData.visible, modalData.type, modalData.value]);
 
   return { showPinModal, hidePinModal, PinComponent, modalData, message };
 }

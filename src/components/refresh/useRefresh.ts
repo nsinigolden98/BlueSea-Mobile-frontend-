@@ -3,8 +3,9 @@ import { RefreshContext } from './RefreshContext';
 import type { RefreshCallback } from './types';
 
 /**
- * Hook to register page-level refresh callbacks or trigger programmatic refresh.
- * @param onRefresh Optional async callback function executed when pull-to-refresh occurs.
+ * Register a stable page-level refresh callback and expose manual refresh.
+ * The callback ref keeps the registration current without re-registering on
+ * every pull-distance state update.
  */
 export function useRefresh(onRefresh?: RefreshCallback) {
   const context = useContext(RefreshContext);
@@ -15,21 +16,17 @@ export function useRefresh(onRefresh?: RefreshCallback) {
     callbackRef.current = onRefresh;
   }, [onRefresh]);
 
+  const registerCallback = context?.registerCallback;
+  const unregisterCallback = context?.unregisterCallback;
+
   useEffect(() => {
-    if (!context || !callbackRef.current) return;
+    if (!registerCallback || !unregisterCallback) return;
 
-    const currentCallback: RefreshCallback = () => {
-      if (callbackRef.current) {
-        return callbackRef.current();
-      }
-    };
+    const currentCallback: RefreshCallback = () => callbackRef.current?.();
+    registerCallback(id, currentCallback);
 
-    context.registerCallback(id, currentCallback);
-
-    return () => {
-      context.unregisterCallback(id);
-    };
-  }, [context, id]);
+    return () => unregisterCallback(id);
+  }, [registerCallback, unregisterCallback, id]);
 
   if (!context) {
     throw new Error('useRefresh must be used within a RefreshProvider');

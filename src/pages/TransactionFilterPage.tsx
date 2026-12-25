@@ -36,7 +36,7 @@ export const TransactionFilterPage: React.FC = () => {
     const fetchTransactions = async () => {
       try {
         setLoading(true);
-        const rawTransactions: Transaction[] = await TransactionsData();
+        const rawTransactions: Transaction[] = await TransactionsData(true);
         const parsedData = rawTransactions.map(tx => ({
           ...tx,
           parsed: parseTransactionInfo(tx)

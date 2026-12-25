@@ -402,7 +402,7 @@ export function MobileBottomNavigation() {
       {/* Preserve the existing scroll clearance below the fixed dock. */}
       <div
         aria-hidden="true"
-        className="h-[calc(92px+env(safe-area-inset-bottom,0px))] md:hidden shrink-0"
+        className="h-[calc(92px_+_env(safe-area-inset-bottom,0px))] md:hidden shrink-0"
       />
     </>
   );

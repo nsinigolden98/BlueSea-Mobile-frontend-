@@ -1,32 +1,53 @@
 import { cn } from '@/lib/utils';
 import { ArrowUpRight, ArrowDownLeft, X, Copy, Check } from 'lucide-react';
 import { TransactionsData } from '@/data';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { useRefresh } from '@/components/refresh/useRefresh';
 import { type Transaction } from '@/types';
 
 interface TransactionListProps {
   limit?: number;
   showViewAll?: boolean;
   className?: string;
+  /** Reuse dashboard-preloaded data when false; other pages fetch fresh data. */
+  refreshOnMount?: boolean;
 }
 
 export function TransactionList({
   limit = 5,
   showViewAll = true,
   className,
+  refreshOnMount = true,
 }: TransactionListProps) {
   const [transactionArray, setTransactionArray] = useState<Transaction[]>([]);
   const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  const refreshTransactions = useCallback(async () => {
+    const array = await TransactionsData(true);
+    setTransactionArray(array);
+  }, []);
+
+  useRefresh(refreshOnMount ? refreshTransactions : undefined);
+
   useEffect(() => {
-    const transaction = async () => {
-      setTransactionArray([]);
-      const array = await TransactionsData();
-      setTransactionArray(array);
+    let active = true;
+    const loadTransactions = async () => {
+      const array = await TransactionsData(refreshOnMount);
+      if (active) setTransactionArray(array);
     };
-    transaction();
-  }, [showViewAll]);
+    const handleDashboardTransactions = (event: Event) => {
+      const updated = (event as CustomEvent<Transaction[]>).detail;
+      if (Array.isArray(updated)) setTransactionArray(updated);
+    };
+
+    void loadTransactions();
+    window.addEventListener('app:transactions-updated', handleDashboardTransactions);
+    return () => {
+      active = false;
+      window.removeEventListener('app:transactions-updated', handleDashboardTransactions);
+    };
+  }, [showViewAll, refreshOnMount]);
 
   const displayData: Array<Transaction> = transactionArray;
   const transactions = displayData.slice(0, limit);

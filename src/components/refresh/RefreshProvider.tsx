@@ -25,11 +25,9 @@ const getScrollTop = (target?: EventTarget | null): number => {
     window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
   if (winScroll > 0) return winScroll;
 
-  let node = target as HTMLElement | null;
+  let node = target instanceof Element ? target : null;
   while (node && node !== document.body && node !== document.documentElement) {
-    if (node.scrollTop > 0) {
-      return node.scrollTop;
-    }
+    if (node instanceof HTMLElement && node.scrollTop > 0) return node.scrollTop;
     node = node.parentElement;
   }
   return 0;
@@ -53,12 +51,10 @@ export const RefreshProvider: React.FC<RefreshProviderProps> = ({
     canRefresh: false,
   });
 
-  // Global key to force re-mounting of the active route's components on refresh
-  const [refreshKey, setRefreshKey] = useState<number>(0);
-
   const callbacksRef = useRef<Map<string, RefreshCallback>>(new Map());
   const isRefreshingRef = useRef<boolean>(false);
   const touchStartYRef = useRef<number>(0);
+  const canRefreshRef = useRef(false);
 
   const registerCallback = useCallback((id: string, callback: RefreshCallback) => {
     callbacksRef.current.set(id, callback);
@@ -85,12 +81,16 @@ export const RefreshProvider: React.FC<RefreshProviderProps> = ({
     try {
       // 1. Run any explicitly registered callbacks
       const activeCallbacks = Array.from(callbacksRef.current.values());
-      const callbackPromises = activeCallbacks.map((cb) => Promise.resolve(cb()));
+      const callbackPromises = activeCallbacks.map((callback) =>
+        Promise.resolve().then(callback).catch((error: unknown) => {
+          console.error('[BlueSea RefreshProvider] Page refresh callback failed:', error);
+        })
+      );
 
       // 2. Refetch active React Query subscriptions
       const queryPromise = queryClient
         .refetchQueries({ type: 'active' })
-        .catch((err) => {
+        .catch((err: unknown) => {
           console.error('[BlueSea RefreshProvider] Query refetch error:', err);
         });
 
@@ -99,11 +99,8 @@ export const RefreshProvider: React.FC<RefreshProviderProps> = ({
 
       await Promise.all([...callbackPromises, queryPromise]);
 
-      // 4. Increment key to force remount of active route (re-runs all page useEffects)
-      setRefreshKey((prev) => prev + 1);
-
-      // Brief delay to allow initial fetch promises to initialize
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      // Page-level callbacks and active queries own their data refreshes. Avoid
+      // remounting the active route, which can reset forms and transient UI state.
     } catch (error) {
       console.error('[BlueSea RefreshProvider] Error during refresh:', error);
     } finally {
@@ -126,8 +123,10 @@ export const RefreshProvider: React.FC<RefreshProviderProps> = ({
 
       if (scrollTop <= 0 && e.touches.length === 1) {
         touchStartYRef.current = e.touches[0].clientY;
+        canRefreshRef.current = false;
         isTracking = true;
       } else {
+        canRefreshRef.current = false;
         isTracking = false;
       }
     };
@@ -141,8 +140,9 @@ export const RefreshProvider: React.FC<RefreshProviderProps> = ({
 
       if (scrollTop > 0 || deltaY <= 0) {
         isTracking = false;
+        canRefreshRef.current = false;
         setState((prev) =>
-          prev.isPulling ? { ...prev, isPulling: false, pullDistance: 0 } : prev
+          prev.isPulling ? { ...prev, isPulling: false, pullDistance: 0, canRefresh: false } : prev
         );
         return;
       }
@@ -157,6 +157,7 @@ export const RefreshProvider: React.FC<RefreshProviderProps> = ({
       );
 
       const canRefresh = calculatedDistance >= mergedConfig.refreshThreshold;
+      canRefreshRef.current = canRefresh;
 
       setState({
         isRefreshing: false,
@@ -169,30 +170,33 @@ export const RefreshProvider: React.FC<RefreshProviderProps> = ({
     const handleTouchEnd = () => {
       if (!isTracking || isRefreshingRef.current) return;
       isTracking = false;
-
-      setState((prev) => {
-        if (prev.canRefresh) {
-          triggerRefresh();
-        }
-        return {
-          ...prev,
-          isPulling: false,
-          pullDistance: 0,
-          canRefresh: false,
-        };
-      });
+      const shouldRefresh = canRefreshRef.current;
+      canRefreshRef.current = false;
+      setState((prev) => ({
+        ...prev,
+        isPulling: false,
+        pullDistance: 0,
+        canRefresh: false,
+      }));
+      if (shouldRefresh) void triggerRefresh();
     };
 
     window.addEventListener('touchstart', handleTouchStart, { passive: true });
     window.addEventListener('touchmove', handleTouchMove, { passive: false });
+    const handleTouchCancel = () => {
+      isTracking = false;
+      canRefreshRef.current = false;
+      setState((prev) => ({ ...prev, isPulling: false, pullDistance: 0, canRefresh: false }));
+    };
+
     window.addEventListener('touchend', handleTouchEnd, { passive: true });
-    window.addEventListener('touchcancel', handleTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', handleTouchCancel, { passive: true });
 
     return () => {
       window.removeEventListener('touchstart', handleTouchStart);
       window.removeEventListener('touchmove', handleTouchMove);
       window.removeEventListener('touchend', handleTouchEnd);
-      window.removeEventListener('touchcancel', handleTouchEnd);
+      window.removeEventListener('touchcancel', handleTouchCancel);
     };
   }, [mergedConfig, triggerRefresh]);
 
@@ -209,9 +213,7 @@ export const RefreshProvider: React.FC<RefreshProviderProps> = ({
   return (
     <RefreshContext.Provider value={contextValue}>
       <LoaderComponent />
-      <div className="w-full min-h-screen" data-refresh-key={refreshKey}>
-        {children}
-      </div>
+      <div className="min-h-[100dvh] w-full">{children}</div>
     </RefreshContext.Provider>
   );
 };

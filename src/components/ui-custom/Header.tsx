@@ -22,7 +22,7 @@ export function Header({ title, subtitle, onMenuClick, className, showBackButton
   return (
     <header 
       className={cn(
-        'relative flex items-center justify-between px-4 py-4 bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800',
+        'relative flex items-center justify-between px-4 py-4 pt-[calc(1rem_+_env(safe-area-inset-top))] bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800',
         className
       )}
     >

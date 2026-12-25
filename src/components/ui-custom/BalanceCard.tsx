@@ -11,7 +11,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
-import { getRequest, ENDPOINTS } from '@/types';
+import { getDashboardRewardBalance } from '@/data';
 
 interface BalanceCardProps {
   showActions?: boolean;
@@ -78,24 +78,21 @@ export function BalanceCard({
     let isMounted = true;
 
     const fetchRewardBalance = async () => {
-      try {
-        const summaryRes = await getRequest(ENDPOINTS.bonus_summary);
+      const balance = await getDashboardRewardBalance();
+      if (isMounted) setRewardBalance(balance);
+    };
 
-        if (isMounted && summaryRes?.data) {
-          setRewardBalance(summaryRes.data.current_points ?? 0);
-        }
-      } catch (error) {
-        console.error(
-          'Failed to load reward balance for Balance Card',
-          error
-        );
-      }
+    const handlePreloadedDashboardData = (event: Event) => {
+      const detail = (event as CustomEvent<{ rewardBalance?: number }>).detail;
+      if (typeof detail?.rewardBalance === 'number') setRewardBalance(detail.rewardBalance);
     };
 
     void fetchRewardBalance();
+    window.addEventListener('app:dashboard-preload-updated', handlePreloadedDashboardData);
 
     return () => {
       isMounted = false;
+      window.removeEventListener('app:dashboard-preload-updated', handlePreloadedDashboardData);
     };
   }, []);
 
@@ -119,7 +116,8 @@ export function BalanceCard({
     setRefreshStatus('idle');
 
     try {
-      await refreshUser();
+      const [, nextRewardBalance] = await Promise.all([refreshUser(), getDashboardRewardBalance(true)]);
+      setRewardBalance(nextRewardBalance);
       setRefreshStatus('success');
 
       // Keep the success state visible briefly.

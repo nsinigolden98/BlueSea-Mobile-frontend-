@@ -186,7 +186,6 @@ export function Profile() {
   const fetchUserProfile = useCallback(async (isSilentRefresh = false) => {
     if (!isSilentRefresh) {
       setLoadingProfile(true);
-      showLoader();
     }
     setProfileError(null);
     try {
@@ -203,7 +202,6 @@ export function Profile() {
     } finally {
       if (!isSilentRefresh) {
         setLoadingProfile(false);
-        hideLoader();
       }
     }
   }, [populateFormStates, showLoader, hideLoader]);
@@ -549,12 +547,12 @@ export function Profile() {
     : 'Not Specified';
 
   return (
-    <div className="h-screen bg-slate-50 dark:bg-slate-900 flex overflow-hidden font-sans">
+    <div className="h-[100dvh] min-h-0 bg-slate-50 dark:bg-slate-900 flex overflow-hidden font-sans">
       <div className="flex-1 flex flex-col h-full min-w-0 relative">
         
         {/* FIXED APP HEADER */}
         <header className="sticky top-0 z-30 shrink-0 bg-slate-50 dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800">
-          <div className="max-w-5xl mx-auto flex items-center justify-between px-4 py-3.5">
+          <div className="max-w-5xl mx-auto flex items-center justify-between px-4 pt-[max(0.875rem,env(safe-area-inset-top))] pb-3.5">
             <div className="flex items-center gap-3">
               <button 
                 onClick={() => navigate(-1)}
@@ -569,14 +567,38 @@ export function Profile() {
         </header>
 
         {/* MAIN SCROLLABLE AREA */}
-        <main className="flex-1 p-4 md:p-6 lg:p-8 overflow-y-auto max-md:[scrollbar-width:none] max-md:[-ms-overflow-style:none] max-md:[&::-webkit-scrollbar]:hidden z-10">
-          <div className="max-w-5xl mx-auto space-y-6">
+        <main className="min-h-0 flex-1 p-4 md:p-6 lg:p-8 overflow-y-auto max-md:[scrollbar-width:none] max-md:[-ms-overflow-style:none] max-md:[&::-webkit-scrollbar]:hidden z-10">
+          <div className="max-w-5xl mx-auto space-y-6 pb-4">
             
             {/* INITIAL LOADING STATE */}
             {loadingProfile && !profileData ? (
-              <div className="py-20 flex flex-col items-center justify-center space-y-4 text-center">
-                <RefreshCw className="w-8 h-8 text-sky-500 animate-spin" />
-                <p className="text-sm font-medium text-slate-600 dark:text-slate-300">Loading your profile details...</p>
+              <div className="space-y-6" role="status" aria-label="Loading your profile">
+                <div className="rounded-3xl border border-slate-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-7">
+                  <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-center">
+                    <div className="h-24 w-24 shrink-0 animate-pulse rounded-full bg-slate-200 dark:bg-slate-700" />
+                    <div className="w-full flex-1 space-y-3">
+                      <div className="mx-auto h-5 w-44 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-700 sm:mx-0" />
+                      <div className="mx-auto h-3 w-56 max-w-full animate-pulse rounded bg-slate-100 dark:bg-slate-800 sm:mx-0" />
+                      <div className="mx-auto h-3 w-36 animate-pulse rounded bg-slate-100 dark:bg-slate-800 sm:mx-0" />
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                  {[0, 1, 2, 3].map((section) => (
+                    <section key={section} className="space-y-4 rounded-3xl border border-slate-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+                      <div className="h-4 w-36 animate-pulse rounded bg-slate-200 dark:bg-slate-700" />
+                      <div className="space-y-3">
+                        {[0, 1, 2].map((field) => (
+                          <div key={field} className="space-y-2">
+                            <div className="h-3 w-24 animate-pulse rounded bg-slate-100 dark:bg-slate-800" />
+                            <div className="h-10 w-full animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  ))}
+                </div>
+                <p className="text-center text-xs font-medium text-slate-400 dark:text-slate-500">Loading your profile details…</p>
               </div>
             ) : profileError && !profileData ? (
               /* RETRY / ERROR FALLBACK UI */
@@ -1317,7 +1339,7 @@ export function Profile() {
         </main>
 
         {/* FIXED MOBILE BOTTOM NAVIGATION */}
-        <div className="sticky bottom-0 z-30 shrink-0 md:hidden bg-slate-50 dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800">
+        <div className="sticky bottom-0 z-30 shrink-0 border-t border-slate-100 bg-slate-50 dark:border-slate-800 dark:bg-slate-900 md:hidden">
           <MobileBottomNavigation />
         </div>
       </div>
