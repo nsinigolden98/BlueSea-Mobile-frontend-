@@ -565,15 +565,17 @@ export async function getRequest(url: string, options?: { method?: string }) {
 }
 
 // POST REQUEST
-export async function postRequest(url: string, payload: object) {
+export async function postRequest(
+  url: string,
+  payload: object,
+  options: { omitBearer?: boolean } = {},
+) {
   try {
-    const token = getSessionToken() || '';
     const response = await send(url, () => axios.post(url, payload, {
       withCredentials: true,
       timeout: 90000,
       headers: {
-        ...(token ? { "Authorization": `Bearer ${token}` } : {}),
-        ...authHeaders(true),
+        ...authHeaders(true, !options.omitBearer),
         "Content-Type": "application/json",
         "Accept": 'application/json'
       }

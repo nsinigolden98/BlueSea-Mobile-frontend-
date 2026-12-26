@@ -288,19 +288,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (!cancelled) {
-          // Cross-site JS cannot read the csrf cookie, so unsafe calls need
-          // the memory Bearer: rotate once to populate it (now CSRF-exempt).
-          // The cookie session already authenticated these probes.
-          if (!hasSessionToken()) {
-            await refreshAccessToken(API_BASE);
-          }
+          // The profile and balance probes have already verified the cookie
+          // session. Do not hold the splash or authenticated UI while a
+          // secondary refresh request runs: on mobile this can take much
+          // longer than the actual session check.
           setState({
             isAuthenticated: true,
             user: buildUser(profile, balance),
             loading: false,
           });
-          // Start the plans socket now that the memory token exists.
-          resetPlansSocket();
+
+          if (hasSessionToken()) {
+            resetPlansSocket();
+          } else {
+            // Refresh in the background to obtain the in-memory credential
+            // used by native WebSockets. A refresh failure must not undo the
+            // cookie-authenticated session established by the probes.
+            void refreshAccessToken(API_BASE).then((refreshed) => {
+              if (!cancelled && refreshed) resetPlansSocket();
+            }).catch((error: unknown) => {
+              console.warn('Background session refresh did not complete:', error);
+            });
+          }
         }
       } catch (error) {
         console.error('Failed to load authenticated user:', error);
@@ -387,10 +396,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = useCallback(async (data: LoginFormData) => {
     setState((prev) => ({ ...prev, loading: true }));
 
-    setSessionToken(null);
-
     try {
-      const response = await postRequest(ENDPOINTS.login, data);
+      // Keep an existing session intact if the login request is rejected.
+      // Login remains cookie/CSRF-authenticated, but does not send a stale
+      // Bearer token from a previous in-memory session.
+      const response = await postRequest(ENDPOINTS.login, data, { omitBearer: true });
 
       if (response?.detail !== undefined) {
         setState({ isAuthenticated: false, user: null, loading: false });
@@ -460,12 +470,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const biometricLogin = useCallback(async (email: string, biometricToken: string) => {
     setState((prev) => ({ ...prev, loading: true }));
-    setSessionToken(null);
     try {
+      // Do not destroy the current in-memory session before the server has
+      // accepted the biometric credential. Preserve the existing CSRF
+      // cookie/header behaviour and omit only a stale Bearer header.
       const response = await postRequest(ENDPOINTS.biometric_login, {
         email: email.trim().toLowerCase(),
         biometric_token: biometricToken,
-      });
+      }, { omitBearer: true });
 
       if (!response?.access_token || !response?.refresh_token) {
         const message = response?.detail || response?.message || response?.error;

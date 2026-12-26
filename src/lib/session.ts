@@ -45,9 +45,9 @@ export function csrfToken(): string | null {
 // Headers for an authenticated API call: Bearer when we hold the token in
 // memory (native + explicit callers), CSRF on unsafe methods for the
 // cookie session (web). `withCredentials` must be set on the request.
-export function authHeaders(unsafe = false): Record<string, string> {
+export function authHeaders(unsafe = false, includeBearer = true): Record<string, string> {
   const headers: Record<string, string> = {};
-  const token = getSessionToken();
+  const token = includeBearer ? getSessionToken() : null;
   if (token) headers['Authorization'] = `Bearer ${token}`;
   if (unsafe) {
     const csrf = csrfToken();
@@ -84,6 +84,7 @@ function notifyRefreshed() {
 function isAuthEndpoint(url: string): boolean {
   return [
     '/accounts/login',
+    '/accounts/biometric/login',
     '/accounts/sign-up',
     '/accounts/verify',
     '/accounts/token/refresh',
@@ -114,7 +115,10 @@ let lastResult = false;
 export function refreshAccessToken(apiBase: string): Promise<boolean> {
   if (!inflight) {
     const now = Date.now();
-    if (now - lastFinish < ROTATE_COOLDOWN_MS) {
+    // Keep a short back-off after failures to avoid a burst of parallel
+    // retries, but do not suppress recovery for the full success cooldown.
+    const cooldown = lastResult ? ROTATE_COOLDOWN_MS : 1_500;
+    if (now - lastFinish < cooldown) {
       return Promise.resolve(lastResult);
     }
     inflight = doRefresh(apiBase)
@@ -159,7 +163,12 @@ async function doRefresh(apiBase: string): Promise<boolean> {
       body: JSON.stringify(body),
     });
     if (!res.ok) {
-      setSessionToken(null);
+      // A CSRF rejection (403), rate limit, or transient server response is
+      // not proof that the refresh credential is invalid. Preserve the
+      // in-memory credentials so a later foreground retry can recover.
+      // Clear them only when the API explicitly reports an unauthenticated
+      // refresh attempt.
+      if (res.status === 401) setSessionToken(null);
       return false;
     }
     const data = await res.json().catch(() => null);
