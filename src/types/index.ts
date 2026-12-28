@@ -565,8 +565,7 @@ export async function getRequest(url: string, options?: { method?: string }) {
 }
 
 // POST REQUEST (STRICT — preserves HTTP status and backend error details).
-// Use this for authentication and other flows where an HTTP failure must not
-// be converted into an ordinary response object.
+// Use this helper when callers must receive a rejected Promise for HTTP failures.
 export interface StrictRequestOptions {
   /** Do not attach an existing bearer token (for login / public auth calls). */
   omitBearer?: boolean;
@@ -578,11 +577,11 @@ export interface StrictRequestError extends Error {
   response?: unknown;
 }
 
-export const postRequestStrict = async <T = unknown>(
+export async function postRequestStrict<T = unknown>(
   url: string,
   payload: object,
   options: StrictRequestOptions = {},
-): Promise<T> => {
+): Promise<T> {
   try {
     const response = await send(url, () => axios.post<T>(url, payload, {
       withCredentials: true,
@@ -593,34 +592,34 @@ export const postRequestStrict = async <T = unknown>(
         Accept: 'application/json',
       },
     }));
-
     return response.data;
   } catch (error: unknown) {
-    const axiosError = error as {
-      message?: string;
-      response?: {
-        status?: number;
-        data?: unknown;
-      };
+    const candidate = error as {
+      message?: unknown;
+      response?: { status?: unknown; data?: unknown };
     };
-    const status = axiosError.response?.status ?? 0;
-    const data = axiosError.response?.data;
-    const body = data && typeof data === 'object'
+    const status = typeof candidate?.response?.status === 'number'
+      ? candidate.response.status
+      : 0;
+    const data = candidate?.response?.data;
+    const body = data !== null && typeof data === 'object'
       ? data as Record<string, unknown>
       : undefined;
     const detail = body?.detail ?? body?.message ?? body?.error;
     const message = typeof detail === 'string'
       ? detail
-      : axiosError.message || `Request failed (${status})`;
+      : typeof candidate?.message === 'string'
+        ? candidate.message
+        : `Request failed (${status})`;
 
     const strictError = new Error(message) as StrictRequestError;
     strictError.name = 'StrictRequestError';
     strictError.status = status;
     strictError.data = data;
-    strictError.response = axiosError.response;
+    strictError.response = candidate?.response;
     throw strictError;
   }
-};
+}
 
 // POST REQUEST
 export async function postRequest(
