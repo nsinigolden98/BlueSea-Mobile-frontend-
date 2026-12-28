@@ -682,6 +682,67 @@ export async function putRequest(url: string, payload: object) {
   }
 }
 
+
+// PATCH REQUEST (STRICT — preserves HTTP status and backend error details).
+export async function patchRequestStrict<T = unknown>(
+  url: string,
+  payload: object | FormData,
+): Promise<T> {
+  try {
+    const isFormData = payload instanceof FormData;
+
+    const response = await send(url, () => axios.patch<T>(url, payload, {
+      withCredentials: true,
+      timeout: 90000,
+      headers: {
+        ...authHeaders(true),
+        ...(!isFormData && { 'Content-Type': 'application/json' }),
+        Accept: 'application/json',
+      },
+    }));
+
+    return response.data;
+  } catch (error: unknown) {
+    const candidate = error as {
+      message?: unknown;
+      response?: { status?: unknown; data?: unknown };
+    };
+
+    const status =
+      typeof candidate?.response?.status === 'number'
+        ? candidate.response.status
+        : 0;
+
+    const data = candidate?.response?.data;
+    const body =
+      data !== null && typeof data === 'object'
+        ? data as Record<string, unknown>
+        : undefined;
+
+    const detail = body?.detail ?? body?.message ?? body?.error;
+
+    const message =
+      typeof detail === 'string'
+        ? detail
+        : typeof candidate?.message === 'string'
+          ? candidate.message
+          : `Request failed (${status})`;
+
+    const strictError = new Error(message) as Error & {
+      status: number;
+      data?: unknown;
+      response?: unknown;
+    };
+
+    strictError.name = 'StrictRequestError';
+    strictError.status = status;
+    strictError.data = data;
+    strictError.response = candidate?.response;
+
+    throw strictError;
+  }
+}
+
 // PATCH REQUEST
 export async function patchRequest(url: string, payload: object | FormData) {
   const isFormData = payload instanceof FormData;
@@ -692,17 +753,18 @@ export async function patchRequest(url: string, payload: object | FormData) {
       timeout: 90000,
       headers: {
         ...authHeaders(true),
-        // Explicitly set it only for JSON
-        ...(!isFormData && { "Content-Type": "application/json" }),
-        "Accept": "application/json",
+        ...(!isFormData && { 'Content-Type': 'application/json' }),
+        Accept: 'application/json',
       },
     }));
+
     return response.data;
   } catch (error: any) {
     console.log(error);
     return error?.response?.data;
   }
 }
+
 
 // DELETE REQUEST
 export async function deleteRequest(url: string) {
