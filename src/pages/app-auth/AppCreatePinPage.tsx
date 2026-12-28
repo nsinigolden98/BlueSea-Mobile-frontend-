@@ -175,7 +175,7 @@ export const AppCreatePinPage: React.FC = () => {
   if (pinAlreadySet) {
     return (
       <AppAuthLayout>
-        <div className="flex-1 flex flex-col justify-between">
+        <div className="flex min-h-0 flex-1 flex-col justify-between gap-4">
           <div>
             <AppAuthHeader
               title="Transaction PIN Ready"
@@ -214,7 +214,7 @@ export const AppCreatePinPage: React.FC = () => {
 
   return (
     <AppAuthLayout>
-      <div className="flex-1 flex flex-col justify-between">
+      <div className="flex min-h-0 flex-1 flex-col justify-between gap-4">
         <div>
           <AppAuthHeader
             title={step === 'create' ? 'Create Transaction PIN' : 'Confirm Transaction PIN'}
@@ -243,7 +243,7 @@ export const AppCreatePinPage: React.FC = () => {
           </div>
         )}
 
-        <div className="mt-8 space-y-3">
+        <div className="mt-4 space-y-3 sm:mt-6">
           <AppAuthButton
             onClick={() => handlePinSubmit()}
             disabled={currentPin.length < 4 || loading}

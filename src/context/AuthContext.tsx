@@ -408,9 +408,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // The documented login response places access_token and refresh_token
       // at the top level. Keep those fields authoritative; only use nested
       // data as a compatibility fallback for older envelope responses.
-      const response = rawResponse && typeof rawResponse === 'object'
-        ? { ...(rawResponse.data && typeof rawResponse.data === 'object' ? rawResponse.data : {}), ...rawResponse }
-        : rawResponse;
+      // Some API gateways wrap the documented payload in one or more
+      // standard `data` envelopes. Unwrap only that envelope (bounded depth)
+      // and keep the outer object as a fallback; token names remain exactly
+      // those specified by LoginResponse in openapi.json.
+      const response = (() => {
+        let current: any = rawResponse;
+        const layers: Record<string, any>[] = [];
+        for (let depth = 0; depth < 3; depth += 1) {
+          if (typeof current === 'string') {
+            try { current = JSON.parse(current); } catch { break; }
+          }
+          if (!current || typeof current !== 'object' || Array.isArray(current)) break;
+          layers.push(current);
+          const nested = current.data;
+          if (!nested || (typeof nested !== 'object' && typeof nested !== 'string') || Array.isArray(nested)) break;
+          current = nested;
+        }
+        return layers.length ? Object.assign({}, ...layers) : rawResponse;
+      })();
 
       if (response?.state === false || response?.success === false) {
         throw new Error(response?.detail || response?.message || response?.error || 'Login was not accepted.');
@@ -425,34 +441,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (response?.user?.email_verified === false) {
         throw new Error('Please verify your email');
       }
-
-      // Store the new pair synchronously before any follow-up request. This
-      // also resets a failed refresh cooldown left by a previous session.
-      setSessionToken(accessToken, refreshToken);
-
-      let profileResponse: any;
-      let balanceResponse: any;
-      try {
-        [profileResponse, balanceResponse] = await Promise.all([
-          getRequestStrict(ENDPOINTS.user),
-          getRequestStrict(ENDPOINTS.balance),
-        ]);
-      } catch (probeError: any) {
-        const status = probeError?.status ?? probeError?.response?.status ?? 0;
-        const detail = probeError?.data?.detail || probeError?.data?.message || probeError?.message;
-        throw new Error(
-          typeof detail === 'string' && detail.trim()
-            ? `Login was accepted, but account verification failed: ${detail}`
-            : status === 0
-              ? 'Login was accepted, but BlueSea could not reach the account service. Check your connection and try again.'
-              : `Login was accepted, but account verification failed (${status}). Please try again.`,
-        );
+      if (!response?.user || typeof response.user !== 'object' || !response.user.email) {
+        throw new Error('The login service returned an incomplete user profile. Please try again.');
       }
 
-      const profile = unwrapResponse<any>(profileResponse);
-      const balance = unwrapResponse<any>(balanceResponse);
-      if (!profile?.email) {
-        throw new Error('Login was accepted, but the authenticated profile could not be loaded. Please try again.');
+      // LoginResponse itself is the authentication contract: once its token
+      // pair and user are valid, establish the session immediately. Profile
+      // enrichment and wallet balance are best-effort and cannot undo login.
+      setSessionToken(accessToken, refreshToken);
+
+      let profile: any = response.user;
+      try {
+        const profileResponse = unwrapResponse<any>(await getRequestStrict(ENDPOINTS.user));
+        if (profileResponse?.email) profile = { ...profile, ...profileResponse };
+      } catch (profileError) {
+        console.warn('Login succeeded; profile details will refresh after sign-in:', profileError);
+      }
+
+      let balance: any = {};
+      try {
+        balance = unwrapResponse<any>(await getRequestStrict(ENDPOINTS.balance));
+      } catch (balanceError) {
+        console.warn('Login succeeded; wallet balance will load separately:', balanceError);
       }
 
       const authenticatedUser = buildUser(profile, balance);
@@ -503,9 +513,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }, { omitBearer: true });
       // Match the documented JWT response shape: top-level tokens first,
       // with nested data accepted only as a backwards-compatible fallback.
-      const response = rawResponse && typeof rawResponse === 'object'
-        ? { ...(rawResponse.data && typeof rawResponse.data === 'object' ? rawResponse.data : {}), ...rawResponse }
-        : rawResponse;
+      // Some API gateways wrap the documented payload in one or more
+      // standard `data` envelopes. Unwrap only that envelope (bounded depth)
+      // and keep the outer object as a fallback; token names remain exactly
+      // those specified by LoginResponse in openapi.json.
+      const response = (() => {
+        let current: any = rawResponse;
+        const layers: Record<string, any>[] = [];
+        for (let depth = 0; depth < 3; depth += 1) {
+          if (typeof current === 'string') {
+            try { current = JSON.parse(current); } catch { break; }
+          }
+          if (!current || typeof current !== 'object' || Array.isArray(current)) break;
+          layers.push(current);
+          const nested = current.data;
+          if (!nested || (typeof nested !== 'object' && typeof nested !== 'string') || Array.isArray(nested)) break;
+          current = nested;
+        }
+        return layers.length ? Object.assign({}, ...layers) : rawResponse;
+      })();
 
       if (response?.state === false || response?.success === false) {
         throw new Error(response?.detail || response?.message || response?.error || 'Fingerprint sign-in was not accepted.');

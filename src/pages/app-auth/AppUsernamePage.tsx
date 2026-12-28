@@ -4,12 +4,12 @@ import { AppAuthLayout } from '@/components/app-auth/AppAuthLayout';
 import { AppAuthInput } from '@/components/app-auth/AppAuthInput';
 import { AppAuthButton } from '@/components/app-auth/AppAuthButton';
 import { Toast, Loader } from '@/components/ui-custom';
-import { getRequest, patchRequest, ENDPOINTS } from '@/types';
+import { getRequestStrict, patchRequestStrict, ENDPOINTS } from '@/types';
 import { getSessionToken } from '@/lib/session';
 import { useAuth } from '@/context/AuthContext';
 import { clearDashboardReadinessCache } from '@/components/ui-custom/DashboardAccessGuard';
 
-const USERNAME_REGEX = /^@[a-z0-9_-]{3,29}$/;
+const MAX_NICKNAME_LENGTH = 50;
 const SKIP_KEY = 'bluesea_username_skipped_token';
 
 export function AppUsernamePage() {
@@ -44,7 +44,10 @@ export function AppUsernamePage() {
       }
 
       try {
-        const profile = await getRequest(ENDPOINTS.user);
+        const profileResponse = await getRequestStrict(ENDPOINTS.user);
+        const profile = profileResponse?.data && typeof profileResponse.data === 'object'
+          ? profileResponse.data
+          : profileResponse;
         const nickname = profile?.preference?.nickname;
 
         if (!cancelled && typeof nickname === 'string' && nickname.trim()) {
@@ -64,11 +67,12 @@ export function AppUsernamePage() {
     };
   }, [token]);
 
-  const formattedUsername = useMemo(() => {
-    const trimmed = username.trim().toLowerCase();
-    if (!trimmed) return '';
-    return trimmed.startsWith('@') ? trimmed : `@${trimmed}`;
-  }, [username]);
+  // Match the Profile screen: nickname is trimmed text, up to 50 chars.
+  // The backend owns any uniqueness or additional validation rules.
+  const formattedUsername = useMemo(
+    () => username.trim().slice(0, MAX_NICKNAME_LENGTH),
+    [username]
+  );
 
   const validateUsername = (value: string) => {
     if (!value) {
@@ -77,10 +81,8 @@ export function AppUsernamePage() {
       return;
     }
 
-    if (!USERNAME_REGEX.test(value)) {
-      setUsernameError(
-        'Username must be 4–30 characters and use lowercase letters, numbers, underscores, or hyphens.'
-      );
+    if (value.length > MAX_NICKNAME_LENGTH) {
+      setUsernameError(`Username must be ${MAX_NICKNAME_LENGTH} characters or fewer.`);
       setUsernameValid(false);
       return;
     }
@@ -90,9 +92,9 @@ export function AppUsernamePage() {
   };
 
   const handleUsernameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const value = e.target.value.toLowerCase();
+    const value = e.target.value.slice(0, MAX_NICKNAME_LENGTH);
     setUsername(value);
-    validateUsername(value.startsWith('@') ? value : value ? `@${value}` : '');
+    validateUsername(value.trim());
   };
 
   const handleContinue = async (e: React.FormEvent) => {
@@ -108,27 +110,46 @@ export function AppUsernamePage() {
       return;
     }
 
+    if (!token) {
+      const message = 'Your session has expired. Please sign in again.';
+      setUsernameError(message);
+      showToast(message);
+      return;
+    }
+
     setSaving(true);
     showLoader();
+    setUsernameError(null);
 
     try {
-      /*
-       * This is the existing backend user endpoint supplied for
-       * updating the authenticated user's profile. The backend
-       * remains responsible for validating whether the nickname
-       * is already taken.
-       */
-      const response = await patchRequest(ENDPOINTS.user, {
+      // OpenAPI UpdatePreferenceBody defines `nickname` as the profile
+      // handle field. Do not send an undocumented `username` property.
+      const updateResponse: any = await patchRequestStrict(ENDPOINTS.user, {
         nickname: formattedUsername,
       });
 
-      if (response?.state === false || response?.success === false) {
-        const message = response?.message || 'Username is not available.';
-        setUsernameError(message);
-        showToast(message);
-        return;
+      if (updateResponse?.state === false || updateResponse?.success === false) {
+        throw new Error(
+          updateResponse?.detail || updateResponse?.message || updateResponse?.error ||
+          'Username could not be saved. Please choose another username.'
+        );
       }
 
+      // A 2xx response alone is not enough: confirm the persisted value from
+      // the authoritative profile endpoint before advancing to PIN setup.
+      const profileResponse: any = await getRequestStrict(ENDPOINTS.user);
+      const profile = profileResponse?.data && typeof profileResponse.data === 'object'
+        ? profileResponse.data
+        : profileResponse;
+      const savedNickname = profile?.preference?.nickname;
+
+      if (typeof savedNickname !== 'string' || savedNickname.trim() !== formattedUsername) {
+        throw new Error(
+          'BlueSea did not confirm that your username was saved. Please try again.'
+        );
+      }
+
+      setExistingUsername(savedNickname.trim());
       await refreshUser();
       clearDashboardReadinessCache();
       showToast('Username set successfully!');
@@ -137,14 +158,17 @@ export function AppUsernamePage() {
         replace: true,
       });
     } catch (err: any) {
+      const data = err?.data || err?.response?.data || {};
+      const fieldError = data?.nickname;
       const message =
-        err?.response?.data?.message ||
-        err?.response?.data?.error ||
-        err?.message ||
+        (Array.isArray(fieldError) ? fieldError.filter(Boolean).join(' ') : fieldError) ||
+        data?.detail || data?.message || data?.error || err?.message ||
         'Username is not available. Please choose another username.';
-
-      setUsernameError(message);
-      showToast(message);
+      const safeMessage = typeof message === 'string'
+        ? message
+        : 'Username is not available. Please choose another username.';
+      setUsernameError(safeMessage);
+      showToast(safeMessage);
     } finally {
       hideLoader();
       setSaving(false);
@@ -205,7 +229,7 @@ export function AppUsernamePage() {
             <AppAuthInput
               label="Username"
               type="text"
-              placeholder="@john_doe"
+              placeholder="Enter your username"
               value={username}
               onChange={handleUsernameChange}
               disabled={saving}
@@ -217,7 +241,7 @@ export function AppUsernamePage() {
 
             {usernameValid && !usernameError && (
               <p className="text-sm text-emerald-600 dark:text-emerald-400 text-center">
-                Username format is valid. Continue to save it.
+                Username is ready to save.
               </p>
             )}
 

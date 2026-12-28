@@ -15,7 +15,6 @@ import { AppAuthInput } from '../../components/app-auth/AppAuthInput';
 import { AppPasswordInput } from '../../components/app-auth/AppPasswordInput';
 import { AppAuthButton } from '../../components/app-auth/AppAuthButton';
 import { AppGoogleButton } from '../../components/app-auth/AppGoogleButton';
-import { validateGmail } from '../../utils/platform';
 import { getRememberedAccount } from '@/lib/rememberedAccount';
 
 export const AppLoginPage: React.FC = () => {
@@ -121,8 +120,8 @@ export const AppLoginPage: React.FC = () => {
     setError(null);
     setBiometricMessage(null);
 
-    if (!validateGmail(email)) {
-      setError('Only standard @gmail.com email addresses are allowed.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setError('Enter a valid email address.');
       return;
     }
 
@@ -198,9 +197,9 @@ export const AppLoginPage: React.FC = () => {
 
         <form onSubmit={handleLogin} className="space-y-2">
           <AppAuthInput
-            label="Gmail Address"
+            label="Email Address"
             type="email"
-            placeholder="example@gmail.com"
+            placeholder="you@example.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
           />
