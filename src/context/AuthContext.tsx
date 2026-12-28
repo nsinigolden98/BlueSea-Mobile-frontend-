@@ -398,20 +398,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setState((prev) => ({ ...prev, loading: true }));
 
     try {
-      // Follow the documented login body exactly: email + password. The
-      // existing CSRF cookie/header and withCredentials behaviour is retained
-      // by postRequestStrict; only an old in-memory Bearer is omitted.
-      const rawResponse = await postRequestStrict(ENDPOINTS.login, {
+      // Match the website login and the documented LoginBody exactly. UI-only
+      // fields such as rememberMe must never be sent to the authentication API.
+      const rawResponse = await postRequestStrict<any>(ENDPOINTS.login, {
         email: data.email.trim().toLowerCase(),
         password: data.password,
       }, { omitBearer: true });
-      // The documented login response places access_token and refresh_token
-      // at the top level. Keep those fields authoritative; only use nested
-      // data as a compatibility fallback for older envelope responses.
-      // Some API gateways wrap the documented payload in one or more
-      // standard `data` envelopes. Unwrap only that envelope (bounded depth)
-      // and keep the outer object as a fallback; token names remain exactly
-      // those specified by LoginResponse in openapi.json.
+
+      // OpenAPI defines a direct LoginResponse. Unwrap a small number of
+      // conventional `data` envelopes for API gateways without changing the
+      // documented token field names.
       const response = (() => {
         let current: any = rawResponse;
         const layers: Record<string, any>[] = [];
@@ -434,33 +430,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       const accessToken = typeof response?.access_token === 'string' ? response.access_token.trim() : '';
       const refreshToken = typeof response?.refresh_token === 'string' ? response.refresh_token.trim() : '';
+      const loginUser = response?.user;
       if (!accessToken || !refreshToken) {
-        throw new Error(response?.detail || response?.message || 'The login service did not return the required access and refresh tokens.');
+        throw new Error(response?.detail || response?.message || 'The login response did not contain the access_token and refresh_token required by the API contract.');
+      }
+      if (!loginUser || typeof loginUser !== 'object' || !loginUser.email) {
+        throw new Error('The login response did not contain the required user profile.');
+      }
+      if (loginUser.email_verified === false) {
+        throw new Error('Please verify your email.');
       }
 
-      if (response?.user?.email_verified === false) {
-        throw new Error('Please verify your email');
-      }
-      if (!response?.user || typeof response.user !== 'object' || !response.user.email) {
-        throw new Error('The login service returned an incomplete user profile. Please try again.');
-      }
-
-      // LoginResponse itself is the authentication contract: once its token
-      // pair and user are valid, establish the session immediately. Profile
-      // enrichment and wallet balance are best-effort and cannot undo login.
+      // Establish the session from the successful login response immediately.
+      // Follow-up profile and wallet requests are enrichment only; neither may
+      // turn valid credentials into a failed sign-in.
       setSessionToken(accessToken, refreshToken);
-
-      let profile: any = response.user;
-      try {
-        const profileResponse = unwrapResponse<any>(await getRequestStrict(ENDPOINTS.user));
-        if (profileResponse?.email) profile = { ...profile, ...profileResponse };
-      } catch (profileError) {
-        console.warn('Login succeeded; profile details will refresh after sign-in:', profileError);
-      }
-
+      let profile: any = loginUser;
       let balance: any = {};
       try {
-        balance = unwrapResponse<any>(await getRequestStrict(ENDPOINTS.balance));
+        const profileResponse = unwrapResponse<any>(await getRequestStrict(ENDPOINTS.user));
+        if (profileResponse?.email) profile = { ...loginUser, ...profileResponse };
+      } catch (profileError) {
+        console.warn('Login succeeded; additional profile details will refresh after sign-in:', profileError);
+      }
+      try {
+        balance = unwrapResponse<any>(await getRequestStrict(ENDPOINTS.balance)) || {};
       } catch (balanceError) {
         console.warn('Login succeeded; wallet balance will load separately:', balanceError);
       }
@@ -472,78 +466,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         firstName: authenticatedUser.firstName,
         surname: authenticatedUser.surname,
       });
-      setState({
-        isAuthenticated: true,
-        user: authenticatedUser,
-        loading: false,
-      });
+      setState({ isAuthenticated: true, user: authenticatedUser, loading: false });
       resetPlansSocket();
-
-      // Referral application is not part of authentication. It must not delay
-      // token verification or cause a successful sign-in to appear failed.
       void referral();
-      return { email: profile.email };
+      return { email: authenticatedUser.email };
     } catch (error: any) {
       console.error('Login failed:', error);
-      const status = error?.status ?? error?.response?.status ?? 0;
+      setState((prev) => ({ ...prev, loading: false }));
       const message = error?.data?.detail
         || error?.data?.message
         || error?.response?.data?.detail
         || error?.response?.data?.message
         || error?.message;
-      setState((prev) => ({ ...prev, loading: false }));
-      if (status === 403 && typeof message === 'string' && !/csrf/i.test(message)) {
-        return `The server rejected the sign-in request (403): ${message}`;
-      }
-      if (status === 403 && (typeof message !== 'string' || !message.trim())) {
-        return 'The sign-in request was rejected by the server (403). Please retry. Your existing CSRF header method has been preserved.';
-      }
       return typeof message === 'string' && message.trim()
         ? message
-        : 'Login failed. Please try again.';
+        : 'Login failed. Please check your credentials and try again.';
     }
   }, [buildUser, referral]);
 
   const biometricLogin = useCallback(async (email: string, biometricToken: string) => {
     setState((prev) => ({ ...prev, loading: true }));
     try {
-      const rawResponse = await postRequestStrict(ENDPOINTS.biometric_login, {
+      // Do not destroy the current in-memory session before the server has
+      // accepted the biometric credential. Preserve the existing CSRF
+      // cookie/header behaviour and omit only a stale Bearer header.
+      const response = await postRequest(ENDPOINTS.biometric_login, {
         email: email.trim().toLowerCase(),
         biometric_token: biometricToken,
       }, { omitBearer: true });
-      // Match the documented JWT response shape: top-level tokens first,
-      // with nested data accepted only as a backwards-compatible fallback.
-      // Some API gateways wrap the documented payload in one or more
-      // standard `data` envelopes. Unwrap only that envelope (bounded depth)
-      // and keep the outer object as a fallback; token names remain exactly
-      // those specified by LoginResponse in openapi.json.
-      const response = (() => {
-        let current: any = rawResponse;
-        const layers: Record<string, any>[] = [];
-        for (let depth = 0; depth < 3; depth += 1) {
-          if (typeof current === 'string') {
-            try { current = JSON.parse(current); } catch { break; }
-          }
-          if (!current || typeof current !== 'object' || Array.isArray(current)) break;
-          layers.push(current);
-          const nested = current.data;
-          if (!nested || (typeof nested !== 'object' && typeof nested !== 'string') || Array.isArray(nested)) break;
-          current = nested;
-        }
-        return layers.length ? Object.assign({}, ...layers) : rawResponse;
-      })();
 
-      if (response?.state === false || response?.success === false) {
-        throw new Error(response?.detail || response?.message || response?.error || 'Fingerprint sign-in was not accepted.');
+      if (!response?.access_token || !response?.refresh_token) {
+        const message = response?.detail || response?.message || response?.error;
+        throw new Error(typeof message === 'string' ? message : 'Fingerprint sign-in was not accepted.');
       }
 
-      const accessToken = typeof response?.access_token === 'string' ? response.access_token.trim() : '';
-      const refreshToken = typeof response?.refresh_token === 'string' ? response.refresh_token.trim() : '';
-      if (!accessToken || !refreshToken) {
-        throw new Error(response?.detail || response?.message || 'The fingerprint login service did not return the required access and refresh tokens.');
-      }
-
-      setSessionToken(accessToken, refreshToken);
+      setSessionToken(response.access_token, response.refresh_token);
       const [profileResponse, balanceResponse] = await Promise.all([
         getRequestStrict(ENDPOINTS.user),
         getRequestStrict(ENDPOINTS.balance),
@@ -561,23 +518,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       setState({ isAuthenticated: true, user: authenticatedUser, loading: false });
       resetPlansSocket();
-      void referral();
     } catch (error: any) {
-      console.error('Fingerprint login failed:', error);
-      const message = error?.data?.detail
-        || error?.data?.message
-        || error?.response?.data?.detail
-        || error?.response?.data?.message
-        || error?.message;
-      // Do not erase a previously valid credential just because the follow-up
-      // profile probe had a transient failure. A 401 refresh rejection is
-      // handled centrally by the session layer.
-      setState((prev) => ({ ...prev, loading: false }));
-      throw new Error(typeof message === 'string' && message.trim()
-        ? message
-        : 'Fingerprint sign-in failed. Please try again.');
+      setSessionToken(null);
+      setState({ isAuthenticated: false, user: null, loading: false });
+      throw new Error(error?.response?.data?.detail || error?.response?.data?.message || error?.message || 'Fingerprint sign-in failed.');
     }
-  }, [buildUser, referral]);
+  }, [buildUser]);
 
   const signup = useCallback(async (data: SignupFormData) => {
     setState((prev) => ({ ...prev, loading: true }));

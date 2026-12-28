@@ -1,5 +1,5 @@
-import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { ENDPOINTS, postRequest } from '@/types';
 import { Loader } from '@/components/ui-custom';
 import { cn } from '@/lib/utils';
@@ -447,12 +447,9 @@ export function PinModal() {
     ];
 
     return createPortal(
-      <div
-        className="fixed inset-0 z-[10000] flex items-center justify-center overflow-y-auto bg-black/70 px-4 py-4 backdrop-blur-sm transition-opacity"
-        style={{ paddingTop: 'max(1rem, env(safe-area-inset-top))', paddingBottom: 'max(1rem, env(safe-area-inset-bottom))' }}
-      >
+      <div className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center overflow-y-auto bg-black/60 px-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] backdrop-blur-sm transition-opacity sm:p-4">
         <div
-          className="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-3xl bg-white p-6 shadow-2xl animate-in zoom-in-95 duration-200 dark:bg-slate-900 sm:p-8"
+          className="w-full max-w-md max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom))] overflow-y-auto bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl p-5 sm:p-8 shadow-2xl animate-in slide-in-from-bottom-8 sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-200"
           role="dialog" 
           aria-modal="true"
         >

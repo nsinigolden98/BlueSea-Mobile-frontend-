@@ -4,7 +4,7 @@ import { useAuth } from '@/context/AuthContext';
 import { Capacitor } from '@capacitor/core';
 import logo from './logo.png';
 
-const MINIMUM_BRAND_DURATION_MS = 350;
+const MINIMUM_BRAND_DURATION_MS = 3000;
 const AUTH_BOOT_TIMEOUT_MS = 12_000;
 const EXIT_DURATION_MS = 300;
 const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
@@ -24,8 +24,8 @@ export const SplashScreen: React.FC = () => {
     let active = true;
 
     const launch = async () => {
-      // Keep a brief branded opening, but never hold the user for an arbitrary
-      // minimum duration or for dashboard data that can load after navigation.
+      // The brand screen has a compulsory three-second minimum, even when
+      // authentication finishes immediately. If auth takes longer, wait for it.
       const brandMinimum = wait(MINIMUM_BRAND_DURATION_MS);
       setStatusText('Securing your session');
 

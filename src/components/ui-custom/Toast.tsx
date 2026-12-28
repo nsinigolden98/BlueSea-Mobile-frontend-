@@ -318,8 +318,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   };
 
   return (
-    <div className={`tm-overlay fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-md transition-opacity duration-300 ${isExiting ? 'tm-exit opacity-0' : 'opacity-100'}`}>
-      <div className="tm-modal-card w-full max-w-md bg-white dark:bg-slate-900 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+    <div className={`tm-overlay fixed inset-0 z-[200] flex items-center justify-center p-4 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-md transition-opacity duration-300 ${isExiting ? 'tm-exit opacity-0' : 'opacity-100'}`}>
+      <div className="tm-modal-card w-full max-w-md bg-white dark:bg-slate-900 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom))] sm:max-h-[90dvh]">
         
         {/* TOP STATUS HEADER */}
         <header className="tm-header p-6 text-center bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800/60 shrink-0">

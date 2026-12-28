@@ -37,7 +37,7 @@ export const navMotionStyles = `
 
 export const navStyles = {
   wrapper: join(
-    'fixed z-[100] isolate left-1/2 -translate-x-1/2',
+    'fixed z-[30] isolate left-1/2 -translate-x-1/2',
     'bottom-[calc(env(safe-area-inset-bottom,0px)_+_12px)]',
     'flex items-center justify-between',
     'w-[calc(100vw-28px)] max-w-[460px]',

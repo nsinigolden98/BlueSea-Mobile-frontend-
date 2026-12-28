@@ -120,7 +120,7 @@ export const AppLoginPage: React.FC = () => {
     setError(null);
     setBiometricMessage(null);
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       setError('Enter a valid email address.');
       return;
     }
@@ -132,7 +132,7 @@ export const AppLoginPage: React.FC = () => {
 
     try {
       setLoading(true);
-      const response: any = await login({ email, password, rememberMe });
+      const response: any = await login({ email: email.trim().toLowerCase(), password, rememberMe });
       if (response && typeof response === 'object' && 'email' in response) {
         navigate('/dashboard');
       } else if (response) {

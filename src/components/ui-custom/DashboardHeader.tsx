@@ -60,7 +60,7 @@ export function DashboardHeader({
   return (
     <header
       className={cn(
-        'sticky top-0 z-40 w-full pt-[env(safe-area-inset-top)]',
+        'sticky top-0 z-20 w-full pt-[env(safe-area-inset-top)]',
         // Premium Glass UI - Semi-transparent background, backdrop blur, soft shadows & borders
         'bg-white/70 dark:bg-slate-900/70',
         'backdrop-blur-xl md:backdrop-blur-2xl',

@@ -565,8 +565,8 @@ export async function getRequest(url: string, options?: { method?: string }) {
 }
 
 // POST REQUEST (STRICT — preserves HTTP status and backend error details).
-// Authentication flows use this variant so a 403/401 is not flattened into an
-// ambiguous response object before the auth provider can handle it.
+// Authentication uses this helper so failed requests cannot be mistaken for
+// successful responses missing their token fields.
 export async function postRequestStrict<T = any>(
   url: string,
   payload: object,
@@ -675,34 +675,6 @@ export async function patchRequest(url: string, payload: object | FormData) {
   } catch (error: any) {
     console.log(error);
     return error?.response?.data;
-  }
-}
-
-// PATCH REQUEST (STRICT — preserve backend validation errors for flows that
-// must verify persistence before showing success to the user).
-export async function patchRequestStrict<T = any>(url: string, payload: object | FormData): Promise<T> {
-  const isFormData = payload instanceof FormData;
-  try {
-    const response = await send(url, () => axios.patch(url, payload, {
-      withCredentials: true,
-      timeout: 90000,
-      headers: {
-        ...authHeaders(true),
-        ...(!isFormData && { 'Content-Type': 'application/json' }),
-        Accept: 'application/json',
-      },
-    }));
-    return response.data as T;
-  } catch (error: any) {
-    const status = error?.response?.status ?? 0;
-    const data = error?.response?.data;
-    const detail = data?.detail || data?.message || data?.error;
-    const message = typeof detail === 'string' ? detail : error?.message || `Request failed (${status})`;
-    const strictError: any = new Error(message);
-    strictError.status = status;
-    strictError.data = data;
-    strictError.response = error?.response;
-    throw strictError;
   }
 }
 
