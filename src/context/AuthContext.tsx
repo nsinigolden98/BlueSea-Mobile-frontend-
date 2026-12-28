@@ -5,6 +5,7 @@ import {
   type LoginFormData,
   type SignupFormData,
   postRequest,
+  postRequestStrict,
   deleteCookie,
   getRequest,
   getRequestStrict,
@@ -397,31 +398,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setState((prev) => ({ ...prev, loading: true }));
 
     try {
-      // Keep an existing session intact if the login request is rejected.
-      // Login remains cookie/CSRF-authenticated, but does not send a stale
-      // Bearer token from a previous in-memory session.
-      const response = await postRequest(ENDPOINTS.login, data, { omitBearer: true });
+      // Follow the documented login body exactly: email + password. The
+      // existing CSRF cookie/header and withCredentials behaviour is retained
+      // by postRequestStrict; only an old in-memory Bearer is omitted.
+      const rawResponse = await postRequestStrict(ENDPOINTS.login, {
+        email: data.email.trim().toLowerCase(),
+        password: data.password,
+      }, { omitBearer: true });
+      const response = unwrapResponse<any>(rawResponse);
 
-      if (response?.detail !== undefined) {
-        setState({ isAuthenticated: false, user: null, loading: false });
-        return response.detail;
+      if (response?.state === false || response?.success === false) {
+        throw new Error(response?.detail || response?.message || response?.error || 'Login was not accepted.');
       }
 
-      if (!response?.access_token || !response?.refresh_token) {
-        setState({ isAuthenticated: false, user: null, loading: false });
-        return response?.message || 'Login failed. Please try again.';
+      const accessToken = typeof response?.access_token === 'string' ? response.access_token.trim() : '';
+      const refreshToken = typeof response?.refresh_token === 'string' ? response.refresh_token.trim() : '';
+      if (!accessToken || !refreshToken) {
+        throw new Error(response?.detail || response?.message || 'The login service did not return the required access and refresh tokens.');
       }
 
-      if (!response?.user?.email_verified) {
-        setState({ isAuthenticated: false, user: null, loading: false });
-        return 'Please verify your email';
+      if (response?.user?.email_verified === false) {
+        throw new Error('Please verify your email');
       }
 
-      setSessionToken(response.access_token, response.refresh_token);
-      await referral();
+      // Store the new pair synchronously before any follow-up request. This
+      // also resets a failed refresh cooldown left by a previous session.
+      setSessionToken(accessToken, refreshToken);
 
-      // Strict probes: surface the real status (401/CORS/timeout) instead of
-      // masking it as an empty profile.
       let profileResponse: any;
       let balanceResponse: any;
       try {
@@ -430,19 +433,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           getRequestStrict(ENDPOINTS.balance),
         ]);
       } catch (probeError: any) {
-        const status = probeError?.status ?? 0;
+        const status = probeError?.status ?? probeError?.response?.status ?? 0;
+        const detail = probeError?.data?.detail || probeError?.data?.message || probeError?.message;
         throw new Error(
-          status === 0
-            ? 'Login succeeded but the app could not reach the profile service (network/CORS).'
-            : `Login succeeded but loading your profile failed (${status}).`,
+          typeof detail === 'string' && detail.trim()
+            ? `Login was accepted, but account verification failed: ${detail}`
+            : status === 0
+              ? 'Login was accepted, but BlueSea could not reach the account service. Check your connection and try again.'
+              : `Login was accepted, but account verification failed (${status}). Please try again.`,
         );
       }
 
       const profile = unwrapResponse<any>(profileResponse);
       const balance = unwrapResponse<any>(balanceResponse);
-
       if (!profile?.email) {
-        throw new Error('Login succeeded but the authenticated profile could not be loaded.');
+        throw new Error('Login was accepted, but the authenticated profile could not be loaded. Please try again.');
       }
 
       const authenticatedUser = buildUser(profile, balance);
@@ -457,34 +462,53 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user: authenticatedUser,
         loading: false,
       });
-      // Start the plans socket now that the memory token exists.
       resetPlansSocket();
 
+      // Referral application is not part of authentication. It must not delay
+      // token verification or cause a successful sign-in to appear failed.
+      void referral();
       return { email: profile.email };
     } catch (error: any) {
       console.error('Login failed:', error);
-      setState({ isAuthenticated: false, user: null, loading: false });
-      return error?.message || 'Login failed. Please try again.';
+      const status = error?.status ?? error?.response?.status ?? 0;
+      const message = error?.data?.detail
+        || error?.data?.message
+        || error?.response?.data?.detail
+        || error?.response?.data?.message
+        || error?.message;
+      setState((prev) => ({ ...prev, loading: false }));
+      if (status === 403 && typeof message === 'string' && !/csrf/i.test(message)) {
+        return `The server rejected the sign-in request (403): ${message}`;
+      }
+      if (status === 403 && (typeof message !== 'string' || !message.trim())) {
+        return 'The sign-in request was rejected by the server (403). Please retry. Your existing CSRF header method has been preserved.';
+      }
+      return typeof message === 'string' && message.trim()
+        ? message
+        : 'Login failed. Please try again.';
     }
   }, [buildUser, referral]);
 
   const biometricLogin = useCallback(async (email: string, biometricToken: string) => {
     setState((prev) => ({ ...prev, loading: true }));
     try {
-      // Do not destroy the current in-memory session before the server has
-      // accepted the biometric credential. Preserve the existing CSRF
-      // cookie/header behaviour and omit only a stale Bearer header.
-      const response = await postRequest(ENDPOINTS.biometric_login, {
+      const rawResponse = await postRequestStrict(ENDPOINTS.biometric_login, {
         email: email.trim().toLowerCase(),
         biometric_token: biometricToken,
       }, { omitBearer: true });
+      const response = unwrapResponse<any>(rawResponse);
 
-      if (!response?.access_token || !response?.refresh_token) {
-        const message = response?.detail || response?.message || response?.error;
-        throw new Error(typeof message === 'string' ? message : 'Fingerprint sign-in was not accepted.');
+      if (response?.state === false || response?.success === false) {
+        throw new Error(response?.detail || response?.message || response?.error || 'Fingerprint sign-in was not accepted.');
       }
 
-      setSessionToken(response.access_token, response.refresh_token);
+      const accessToken = typeof response?.access_token === 'string' ? response.access_token.trim() : '';
+      const refreshToken = typeof response?.refresh_token === 'string' ? response.refresh_token.trim() : '';
+      if (!accessToken || !refreshToken) {
+        throw new Error(response?.detail || response?.message || 'The fingerprint login service did not return the required access and refresh tokens.');
+      }
+
+      setSessionToken(accessToken, refreshToken);
       const [profileResponse, balanceResponse] = await Promise.all([
         getRequestStrict(ENDPOINTS.user),
         getRequestStrict(ENDPOINTS.balance),
@@ -502,12 +526,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       setState({ isAuthenticated: true, user: authenticatedUser, loading: false });
       resetPlansSocket();
+      void referral();
     } catch (error: any) {
-      setSessionToken(null);
-      setState({ isAuthenticated: false, user: null, loading: false });
-      throw new Error(error?.response?.data?.detail || error?.response?.data?.message || error?.message || 'Fingerprint sign-in failed.');
+      console.error('Fingerprint login failed:', error);
+      const message = error?.data?.detail
+        || error?.data?.message
+        || error?.response?.data?.detail
+        || error?.response?.data?.message
+        || error?.message;
+      // Do not erase a previously valid credential just because the follow-up
+      // profile probe had a transient failure. A 401 refresh rejection is
+      // handled centrally by the session layer.
+      setState((prev) => ({ ...prev, loading: false }));
+      throw new Error(typeof message === 'string' && message.trim()
+        ? message
+        : 'Fingerprint sign-in failed. Please try again.');
     }
-  }, [buildUser]);
+  }, [buildUser, referral]);
 
   const signup = useCallback(async (data: SignupFormData) => {
     setState((prev) => ({ ...prev, loading: true }));

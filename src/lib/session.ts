@@ -6,13 +6,22 @@
 
 let memoryToken: string | null = null;
 let memoryRefresh: string | null = null;
+// Each explicit login/logout replaces the current session generation. A
+// refresh started for an older session must never overwrite newer credentials.
+let sessionGeneration = 0;
 
 export function setSessionToken(token: string | null, refresh?: string | null) {
-  memoryToken = token && token.length > 0 ? token : null;
+  sessionGeneration += 1;
+  memoryToken = token && token.trim().length > 0 ? token.trim() : null;
   if (refresh !== undefined) {
-    memoryRefresh = refresh && refresh.length > 0 ? refresh : null;
+    memoryRefresh = refresh && refresh.trim().length > 0 ? refresh.trim() : null;
   }
   if (token === null) memoryRefresh = null;
+
+  // A previous account's failed refresh must not block the first refresh for
+  // a newly authenticated account.
+  lastFinish = 0;
+  lastResult = false;
 }
 
 export function getSessionToken(): string | null {
@@ -25,21 +34,30 @@ export function getSessionRefresh(): string | null {
 
 /** Set a refresh credential without creating an access-token session. */
 export function setSessionRefresh(refresh: string | null) {
-  memoryRefresh = refresh && refresh.length > 0 ? refresh : null;
+  memoryRefresh = refresh && refresh.trim().length > 0 ? refresh.trim() : null;
 }
 
 export function hasSessionToken(): boolean {
   return memoryToken !== null;
 }
 
-// Double-submit CSRF value (readable `csrf_token` cookie set by the API).
-export function csrfToken(): string | null {
+function readCsrfCookie(): string | null {
   if (typeof document === 'undefined') return null;
   const hit = document.cookie
     .split(';')
-    .map((s) => s.trim())
-    .find((s) => s.startsWith('csrf_token='));
-  return hit ? decodeURIComponent(hit.slice('csrf_token='.length)) : null;
+    .map((part) => part.trim())
+    .find((part) => part.startsWith('csrf_token='));
+  if (!hit) return null;
+  try {
+    return decodeURIComponent(hit.slice('csrf_token='.length));
+  } catch {
+    return hit.slice('csrf_token='.length);
+  }
+}
+
+// Double-submit CSRF value (readable `csrf_token` cookie set by the API).
+export function csrfToken(): string | null {
+  return readCsrfCookie();
 }
 
 // Headers for an authenticated API call: Bearer when we hold the token in
@@ -48,7 +66,7 @@ export function csrfToken(): string | null {
 export function authHeaders(unsafe = false, includeBearer = true): Record<string, string> {
   const headers: Record<string, string> = {};
   const token = includeBearer ? getSessionToken() : null;
-  if (token) headers['Authorization'] = `Bearer ${token}`;
+  if (token) headers.Authorization = `Bearer ${token}`;
   if (unsafe) {
     const csrf = csrfToken();
     if (csrf) headers['X-CSRFToken'] = csrf;
@@ -91,7 +109,7 @@ function isAuthEndpoint(url: string): boolean {
     '/accounts/password',
     '/accounts/resend',
     '/accounts/pin/reset',
-  ].some((p) => url.includes(p));
+  ].some((path) => url.includes(path));
 }
 
 export function shouldAttemptRefresh(url: string, status: number): boolean {
@@ -99,82 +117,93 @@ export function shouldAttemptRefresh(url: string, status: number): boolean {
 }
 
 let inflight: Promise<boolean> | null = null;
+let inflightGeneration = -1;
 
 // Rotation cooldown: a completed rotation (success or failure) suppresses
-// new network rotations for ROTATE_COOLDOWN_MS, returning the last result.
-// Without this, a client whose retried requests keep 401ing (or sockets
-// stuck in 4401) rotates in a tight loop — single-use rotation means every
-// iteration burns a refresh token and hammers the endpoint.
+// new network rotations briefly. A new login resets this cooldown.
 const ROTATE_COOLDOWN_MS = 10_000;
 let lastFinish = 0;
 let lastResult = false;
 
 // Rotate the session: cookie-first (web), memory-refresh body fallback
-// (native, where httpOnly cookies don't flow). Single-flighted so concurrent
-// 401s share one rotation. Notifies socket subscribers on success.
+// (native, where httpOnly cookies don't flow). Single-flighted per session.
 export function refreshAccessToken(apiBase: string): Promise<boolean> {
-  if (!inflight) {
-    const now = Date.now();
-    // Keep a short back-off after failures to avoid a burst of parallel
-    // retries, but do not suppress recovery for the full success cooldown.
-    const cooldown = lastResult ? ROTATE_COOLDOWN_MS : 1_500;
-    if (now - lastFinish < cooldown) {
-      return Promise.resolve(lastResult);
-    }
-    inflight = doRefresh(apiBase)
-      .then((ok) => {
+  const generation = sessionGeneration;
+
+  if (inflight && inflightGeneration === generation) return inflight;
+  // Discard a stale in-flight reference after login/logout. The old network
+  // request may finish, but its generation check prevents it changing tokens.
+  if (inflightGeneration !== generation) {
+    inflight = null;
+    inflightGeneration = -1;
+  }
+
+  const now = Date.now();
+  const cooldown = lastResult ? ROTATE_COOLDOWN_MS : 1_500;
+  if (now - lastFinish < cooldown) return Promise.resolve(lastResult);
+
+  const request = doRefresh(apiBase, generation)
+    .then((ok) => {
+      if (sessionGeneration === generation) {
         lastFinish = Date.now();
         lastResult = ok;
-        return ok;
-      })
-      .finally(() => {
+      }
+      return ok;
+    })
+    .finally(() => {
+      if (inflight === request) {
         inflight = null;
-      });
-  }
-  return inflight;
+        inflightGeneration = -1;
+      }
+    });
+
+  inflight = request;
+  inflightGeneration = generation;
+  return request;
 }
 
-function readCsrfCookie(): string | null {
-  if (typeof document === 'undefined') return null;
-  const hit = document.cookie
-    .split(';')
-    .map((part) => part.trim())
-    .find((part) => part.startsWith('csrf_token='));
-  return hit ? decodeURIComponent(hit.slice('csrf_token='.length)) : null;
-}
-
-async function doRefresh(apiBase: string): Promise<boolean> {
+async function doRefresh(apiBase: string, expectedGeneration: number): Promise<boolean> {
   try {
     const body = memoryRefresh ? { refresh_token: memoryRefresh } : {};
-    // The live access cookie (if any) makes this a cookie-authed unsafe
-    // call, so attach the double-submit value like every other POST.
+    // Preserve the existing CSRF cookie/header contract exactly. Cookies ride
+    // with credentials; the readable token is mirrored in X-CSRFToken.
     const csrf = readCsrfCookie();
     const res = await fetch(`${apiBase}/accounts/token/refresh/`, {
       method: 'POST',
       credentials: 'include',
-      // Never hang the auth bootstrap on a stalled tunnel: abort the
-      // rotation so callers resolve (logged-out) instead of pending forever.
-      // (Generous: debug hashing + tunnel routinely cost tens of seconds.)
-      signal: AbortSignal.timeout(60000),
+      signal: AbortSignal.timeout(60_000),
       headers: {
         'Content-Type': 'application/json',
         ...(csrf ? { 'X-CSRFToken': csrf } : {}),
       },
       body: JSON.stringify(body),
     });
+
+    if (sessionGeneration !== expectedGeneration) return false;
+
     if (!res.ok) {
-      // A CSRF rejection (403), rate limit, or transient server response is
-      // not proof that the refresh credential is invalid. Preserve the
-      // in-memory credentials so a later foreground retry can recover.
-      // Clear them only when the API explicitly reports an unauthenticated
-      // refresh attempt.
-      if (res.status === 401) setSessionToken(null);
+      // A CSRF rejection, rate limit, or transient server response is not
+      // proof that a refresh credential is invalid. Only 401 clears the
+      // current session, and only if it is still the same session generation.
+      if (res.status === 401 && sessionGeneration === expectedGeneration) {
+        // Clear only this rejected session without advancing its generation;
+        // the caller can apply the short failed-refresh cooldown below.
+        memoryToken = null;
+        memoryRefresh = null;
+      }
       return false;
     }
-    const data = await res.json().catch(() => null);
-    const access = data?.access_token;
-    if (typeof access !== 'string' || !access) return false;
-    setSessionToken(access, typeof data?.refresh_token === 'string' ? data.refresh_token : undefined);
+
+    const raw = await res.json().catch(() => null);
+    if (sessionGeneration !== expectedGeneration) return false;
+    const data = raw?.data && typeof raw.data === 'object' ? raw.data : raw;
+    const access = typeof data?.access_token === 'string' ? data.access_token.trim() : '';
+    if (!access) return false;
+
+    memoryToken = access;
+    if (typeof data?.refresh_token === 'string' && data.refresh_token.trim()) {
+      memoryRefresh = data.refresh_token.trim();
+    }
     notifyRefreshed();
     return true;
   } catch {

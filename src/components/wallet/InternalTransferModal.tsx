@@ -14,6 +14,20 @@ interface FoundUser {
   image: string;
 }
 
+const normalizeGmailLocalPart = (value: string): string => {
+  const withoutDomain = value.trim().split('@', 1)[0] ?? '';
+  return withoutDomain.replace(/\s+/g, '').toLowerCase();
+};
+
+const resolveRecipientImage = (image: unknown): string => {
+  if (typeof image !== 'string' || !image.trim()) return '';
+  const path = image.trim();
+  if (/^(https?:|data:|blob:)/i.test(path)) return path;
+  const base = (API_BASE || '').replace(/\/+$/, '');
+  if (!base) return path;
+  return path.startsWith('/') ? `${base}${path}` : `${base}/${path}`;
+};
+
 interface InternalTransferModalProps {
   isOpen?: boolean;
   open?: boolean;
@@ -30,6 +44,7 @@ export function InternalTransferModal({ isOpen, open, onClose }: InternalTransfe
     recipient: '',
     amount: ''
   });
+  const [recipientMode, setRecipientMode] = useState<'email' | 'username'>('email');
   const [foundUser, setFoundUser] = useState<FoundUser | null>(null);
   const [transferError, setTransferError] = useState('');
   const [lookingUp, setLookingUp] = useState(false);
@@ -37,6 +52,7 @@ export function InternalTransferModal({ isOpen, open, onClose }: InternalTransfe
 
   // Account-number recipients (10 digits): verified by bank lookup.
   const isAccountNumber = /^\d{10}$/.test(transferData.recipient.trim());
+  const recipientEmail = isAccountNumber ? '' : `${normalizeGmailLocalPart(transferData.recipient)}@gmail.com`;
   const [bankCode, setBankCode] = useState('');
   const [bankAccountName, setBankAccountName] = useState('');
   const [verifyingBank, setVerifyingBank] = useState(false);
@@ -58,6 +74,7 @@ export function InternalTransferModal({ isOpen, open, onClose }: InternalTransfe
 
   const resetTransferState = () => {
     setTransferData({ recipient: '', amount: '' });
+    setRecipientMode('email');
     setFoundUser(null);
     setTransferError('');
     setIsFormVisible(true);
@@ -91,49 +108,68 @@ export function InternalTransferModal({ isOpen, open, onClose }: InternalTransfe
     }
   }, [message, showToast]);
 
-  // Recipient Lookup with debounced backend API call
+  // Recipient lookup uses the canonical full Gmail address, while the input
+  // displays only the local part. Stale responses are ignored when the user
+  // changes the recipient or closes the modal.
   useEffect(() => {
-    if (!isVisible) return;
-    const lookupUser = async () => {
-      if (!transferData.recipient || transferData.recipient.length < 5) {
-        setFoundUser(null);
-        return;
-      }
-      // Account numbers verify by bank lookup instead.
-      if (/^\d{10}$/.test(transferData.recipient.trim())) {
-        setFoundUser(null);
-        return;
-      }
-      if (transferData.recipient.trim() === user?.email?.trim()) {
-        setFoundUser(null);
-        setTransferError('Cannot transfer to self');
-        return;
-      }
-      setLookingUp(true);
+    let stale = false;
+    if (!isVisible || recipientMode !== 'email' || isAccountNumber) {
+      setFoundUser(null);
+      setLookingUp(false);
+      return () => { stale = true; };
+    }
+
+    const localPart = normalizeGmailLocalPart(transferData.recipient);
+    if (localPart.length < 3 || !/^[a-z0-9.]+$/i.test(localPart)) {
+      setFoundUser(null);
+      setLookingUp(false);
       setTransferError('');
+      return () => { stale = true; };
+    }
+
+    const email = `${localPart}@gmail.com`;
+    if (email === user?.email?.trim().toLowerCase()) {
+      setFoundUser(null);
+      setLookingUp(false);
+      setTransferError('Cannot transfer to self');
+      return () => { stale = true; };
+    }
+
+    setTransferError('');
+    const timer = window.setTimeout(async () => {
+      setLookingUp(true);
       try {
-        const response = await postRequest(ENDPOINTS.user_lookup, { email: transferData.recipient });
-        if (response?.found) {
+        const response = await postRequest(ENDPOINTS.user_lookup, { email });
+        if (stale) return;
+        const result = response?.data && typeof response.data === 'object'
+          ? response.data
+          : response;
+        if (result?.found) {
           setFoundUser({
-            email: response.email,
-            name: response.name,
-            image: response.image
+            email: typeof result.email === 'string' ? result.email : email,
+            name: typeof result.name === 'string' ? result.name : email,
+            image: resolveRecipientImage(
+              result.image ?? result.profile_picture ?? result.profile_image ?? result.avatar,
+            ),
           });
         } else {
           setFoundUser(null);
         }
       } catch (error) {
-        console.log(error);
-        setFoundUser(null);
+        if (!stale) {
+          console.warn('Internal transfer recipient lookup failed:', error);
+          setFoundUser(null);
+        }
       } finally {
-        setLookingUp(false);
+        if (!stale) setLookingUp(false);
       }
+    }, 450);
+
+    return () => {
+      stale = true;
+      window.clearTimeout(timer);
     };
-    const timer = setTimeout(() => {
-      lookupUser();
-    }, 500);
-    return () => clearTimeout(timer);
-  }, [transferData.recipient, user?.email, isVisible]);
+  }, [recipientEmail, recipientMode, isAccountNumber, user?.email, isVisible, transferData.recipient]);
 
   // Bank verification for 10-digit account-number recipients.
   useEffect(() => {
@@ -192,7 +228,7 @@ export function InternalTransferModal({ isOpen, open, onClose }: InternalTransfe
         name: groupName,
         description: groupDescription,
         service_type: 'transfer',
-        sub_number: transferData.recipient.trim(),
+        sub_number: isAccountNumber ? transferData.recipient.trim() : recipientEmail,
         target_amount: Number(transferData.amount),
         invite_members: memberEmails.join(','),
         recipient_name: isAccountNumber ? bankAccountName : foundUser!.name,
@@ -210,8 +246,7 @@ export function InternalTransferModal({ isOpen, open, onClose }: InternalTransfe
       });
     } else {
       setPinValue({
-        email: transferData.recipient,
-        recipient: transferData.recipient,
+        email: recipientEmail,
         amount: Number(transferData.amount),
         recipient_name: foundUser!.name,
       });
@@ -226,24 +261,67 @@ export function InternalTransferModal({ isOpen, open, onClose }: InternalTransfe
     <>
       {/* Transfer Form Modal */}
       {isFormVisible && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xl bg-slate-950/40">
+        <div className="fixed inset-0 z-[150] flex items-center justify-center overflow-y-auto p-4 backdrop-blur-xl bg-slate-950/40">
           <div className="absolute inset-0" onClick={handleClose} />
-          <div className="relative bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-[3rem] p-10 w-full max-w-lg shadow-2xl animate-in zoom-in-95">
+          <div className="relative my-auto max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto overscroll-contain rounded-[2rem] border border-slate-200 bg-white p-6 shadow-2xl animate-in zoom-in-95 dark:border-white/10 dark:bg-slate-900 sm:rounded-[3rem] sm:p-10">
             <header className="mb-10 text-center">
               <h2 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">Send Money</h2>
               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">BlueSea Instant Transfer</p>
             </header>
             <div className="space-y-8">
               <div className="animate-in slide-in-from-bottom-8 duration-500 space-y-6">
-                <div className="relative group">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 absolute left-8 top-4 z-10">Recipient Email</label>
-                  <input
-                    placeholder="e.g. name@bluesea.com"
-                    className="w-full pl-8 pr-14 pt-12 pb-6 rounded-[2rem] border border-slate-100 dark:border-white/5 bg-slate-50 dark:bg-slate-800 focus:ring-2 focus:ring-sky-500 outline-none text-slate-900 dark:text-white font-black text-lg shadow-inner"
-                    value={transferData.recipient}
-                    onChange={(e) => setTransferData({ ...transferData, recipient: e.target.value })}
-                  />
-                  <Search className="absolute right-8 bottom-8 h-5 w-5 text-slate-300 group-focus-within:text-sky-500 transition-colors" />
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-2 rounded-2xl bg-slate-100 p-1 dark:bg-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRecipientMode('email');
+                        setTransferData((current) => ({ ...current, recipient: isAccountNumber ? '' : normalizeGmailLocalPart(current.recipient) }));
+                        setFoundUser(null);
+                        setTransferError('');
+                      }}
+                      className={`rounded-xl px-3 py-3 text-xs font-black transition-colors ${recipientMode === 'email' ? 'bg-white text-sky-600 shadow-sm dark:bg-slate-700 dark:text-sky-300' : 'text-slate-500'}`}
+                    >
+                      Gmail address
+                    </button>
+                    <button
+                      type="button"
+                      disabled
+                      aria-disabled="true"
+                      title="Username transfers are coming soon"
+                      className="flex cursor-not-allowed items-center justify-center gap-2 rounded-xl px-3 py-3 text-xs font-black text-slate-400 opacity-70"
+                    >
+                      Username <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[9px] uppercase dark:bg-slate-600">Coming soon</span>
+                    </button>
+                  </div>
+                  <div className="relative group">
+                    <label className="absolute left-6 top-4 z-10 text-[10px] font-black uppercase tracking-widest text-slate-400">
+                      {isAccountNumber ? 'Recipient account number' : 'Recipient Gmail address'}
+                    </label>
+                    <input
+                      inputMode={isAccountNumber ? 'numeric' : 'email'}
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      aria-label={isAccountNumber ? 'Recipient bank account number' : 'Recipient Gmail username'}
+                      placeholder={isAccountNumber ? '10-digit account number' : 'Enter Gmail username'}
+                      className={`w-full rounded-[2rem] border border-slate-100 bg-slate-50 pb-6 pl-6 pt-12 text-lg font-black text-slate-900 shadow-inner outline-none focus:ring-2 focus:ring-sky-500 dark:border-white/5 dark:bg-slate-800 dark:text-white ${isAccountNumber ? 'pr-14' : 'pr-36'}`}
+                      value={transferData.recipient}
+                      onChange={(e) => {
+                        const nextValue = e.target.value;
+                        const normalized = /^\d{0,10}$/.test(nextValue.trim()) && nextValue.trim().length >= 7
+                          ? nextValue.trim()
+                          : normalizeGmailLocalPart(nextValue);
+                        setTransferData((current) => ({ ...current, recipient: normalized }));
+                        setFoundUser(null);
+                        setTransferError('');
+                      }}
+                    />
+                    {!isAccountNumber && (
+                      <span className="pointer-events-none absolute bottom-8 right-14 text-sm font-bold text-slate-400">@gmail.com</span>
+                    )}
+                    <Search className="absolute bottom-8 right-6 h-5 w-5 text-slate-300 transition-colors group-focus-within:text-sky-500" />
+                  </div>
                 </div>
                 <div className="relative group">
                   <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 absolute left-8 top-4 z-10">Amount (₦)</label>
@@ -259,7 +337,7 @@ export function InternalTransferModal({ isOpen, open, onClose }: InternalTransfe
                   <div className="p-5 bg-sky-500/5 border border-sky-500/20 rounded-[2rem] flex items-center gap-5 animate-in zoom-in-95">
                     <div className="h-16 w-16 bg-white dark:bg-slate-800 rounded-2xl flex items-center justify-center shadow-md overflow-hidden border border-sky-500/20">
                       {foundUser.image ? (
-                        <img src={`${API_BASE}${foundUser.image}`} alt="Profile" className="w-full h-full object-cover" />
+                        <img src={foundUser.image} alt={`${foundUser.name} profile`} className="h-full w-full object-cover" onError={() => setFoundUser((current) => current ? { ...current, image: '' } : current)} />
                       ) : (
                         <User className="w-7 h-7 text-sky-500" />
                       )}
@@ -275,7 +353,7 @@ export function InternalTransferModal({ isOpen, open, onClose }: InternalTransfe
                 )}
                 {lookingUp && (
                   <div className="p-6 bg-slate-50 dark:bg-slate-800 rounded-[2rem] text-center">
-                    <LoadingSpinner size="sm" text="Verifying user address..." />
+                    <LoadingSpinner size="sm" text="Searching for Gmail account..." />
                   </div>
                 )}
                 {isAccountNumber && (
@@ -432,7 +510,7 @@ export function InternalTransferModal({ isOpen, open, onClose }: InternalTransfe
 
       {/* Transaction Status Modal */}
       {isTxModalOpen && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 backdrop-blur-md bg-slate-950/60">
+        <div className="fixed inset-0 z-[10010] flex items-center justify-center p-4 backdrop-blur-md bg-slate-950/60">
           <TransactionModal 
             isSuccess={txStatus} 
             onClose={() => {

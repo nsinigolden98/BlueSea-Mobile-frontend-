@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { ENDPOINTS, postRequest } from '@/types';
 import { Loader } from '@/components/ui-custom';
 import { cn } from '@/lib/utils';
@@ -445,10 +446,13 @@ export function PinModal() {
       '⌫', '0', 'Cancel'
     ];
 
-    return (
-      <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm transition-opacity">
-        <div 
-          className="bg-white dark:bg-slate-900 w-full max-w-md sm:rounded-3xl rounded-t-3xl p-6 sm:p-8 shadow-2xl animate-in slide-in-from-bottom-8 sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-200"
+    return createPortal(
+      <div
+        className="fixed inset-0 z-[10000] flex items-center justify-center overflow-y-auto bg-black/70 px-4 py-4 backdrop-blur-sm transition-opacity"
+        style={{ paddingTop: 'max(1rem, env(safe-area-inset-top))', paddingBottom: 'max(1rem, env(safe-area-inset-bottom))' }}
+      >
+        <div
+          className="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-3xl bg-white p-6 shadow-2xl animate-in zoom-in-95 duration-200 dark:bg-slate-900 sm:p-8"
           role="dialog" 
           aria-modal="true"
         >
@@ -631,7 +635,8 @@ export function PinModal() {
           )}
         </div>
         <LoaderComponent />
-      </div>
+      </div>,
+      document.body,
     );
   }, [modalData.visible, modalData.type, modalData.value]);
 
