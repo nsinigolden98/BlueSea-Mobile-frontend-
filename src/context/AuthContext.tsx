@@ -405,7 +405,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         email: data.email.trim().toLowerCase(),
         password: data.password,
       }, { omitBearer: true });
-      const response = unwrapResponse<any>(rawResponse);
+      // The documented login response places access_token and refresh_token
+      // at the top level. Keep those fields authoritative; only use nested
+      // data as a compatibility fallback for older envelope responses.
+      const response = rawResponse && typeof rawResponse === 'object'
+        ? { ...(rawResponse.data && typeof rawResponse.data === 'object' ? rawResponse.data : {}), ...rawResponse }
+        : rawResponse;
 
       if (response?.state === false || response?.success === false) {
         throw new Error(response?.detail || response?.message || response?.error || 'Login was not accepted.');
@@ -496,7 +501,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         email: email.trim().toLowerCase(),
         biometric_token: biometricToken,
       }, { omitBearer: true });
-      const response = unwrapResponse<any>(rawResponse);
+      // Match the documented JWT response shape: top-level tokens first,
+      // with nested data accepted only as a backwards-compatible fallback.
+      const response = rawResponse && typeof rawResponse === 'object'
+        ? { ...(rawResponse.data && typeof rawResponse.data === 'object' ? rawResponse.data : {}), ...rawResponse }
+        : rawResponse;
 
       if (response?.state === false || response?.success === false) {
         throw new Error(response?.detail || response?.message || response?.error || 'Fingerprint sign-in was not accepted.');
